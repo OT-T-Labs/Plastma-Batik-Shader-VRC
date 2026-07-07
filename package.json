@@ -1,0 +1,16 @@
+{
+  "name": "de.ott-labs.batik-plasma-shader",
+  "version": "1.0.0",
+  "displayName": "Batik Plasma Swirl Shader",
+  "description": "Audio-reactive batik wax-crack + plasma swirl triplanar shader for VRChat (Built-in RP). PC and mobile variants, AudioLink-driven animation, and a rest-pose UV baking tool for stable patterns on skinned meshes.",
+  "unity": "2022.3",
+  "license": "MIT",
+  "author": {
+    "name": "OT&T Labs",
+    "url": "https://ott-labs.de"
+  },
+  "vpmDependencies": {
+    "com.llealloo.audiolink": "^3.1.2"
+  },
+  "url": "https://s3.ott-labs.de/ott-labs/de.ott-labs.batik-plasma-shader/1.0.0/de.ott-labs.batik-plasma-shader-1.0.0.zip"
+}

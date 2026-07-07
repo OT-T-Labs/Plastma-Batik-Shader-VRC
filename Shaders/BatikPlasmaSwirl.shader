@@ -1,0 +1,892 @@
+﻿// ============================================================================
+//  OTT Labs — Batik Plasma Swirl
+//
+//  Audio-reactive batik surface shader (Built-in RP, forward rendering).
+//  A voronoi wax-crack web and a swirling plasma color field are projected
+//  triplanarly from rest-pose data baked into the mesh (UV2 = object-space
+//  position, UV3 = object-space normal — bake via
+//  "OTT Labs/Batik Shader/Bake Triplanar UVs"), so the pattern stays glued
+//  to skinned meshes while bones move.
+//
+//  Features:
+//    - Animation modes: Auto (wall clock) or AudioLink — chronotensity-driven
+//      pattern time plus band-reactive swirl, distortion and emission
+//      (soft-knee limited so beat transients cannot bloom to white),
+//      and an optional ColorChord color blend.
+//    - Emission with pulse, hue shift, crack-derived normal bumping,
+//      solar-convection overlay, stereo depth parallax, and effect masking
+//      (UV or world-space triplanar).
+//
+//  Passes: ForwardBase (light + ambient + emission + AudioLink),
+//          ForwardAdd (point/spot lights), ShadowCaster.
+//  Requires: AudioLink (com.llealloo.audiolink).
+//
+//  MIT License
+//
+//  Copyright (c) 2026 Cyrus Otter
+//
+//  Permission is hereby granted, free of charge, to any person obtaining a
+//  copy of this software and associated documentation files (the "Software"),
+//  to deal in the Software without restriction, including without limitation
+//  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+//  and/or sell copies of the Software, and to permit persons to whom the
+//  Software is furnished to do so, subject to the following conditions:
+//
+//  The above copyright notice and this permission notice shall be included
+//  in all copies or substantial portions of the Software.
+//
+//  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+//  OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+//  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+//  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+//  CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+//  TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+//  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+// ============================================================================
+
+Shader "OTT Labs/Batik Plasma Swirl"
+{
+    Properties
+    {
+        [Header(Base)]
+        _MainTex ("Base Color Texture", 2D) = "white" {}
+        _Color ("Base Tint", Color) = (1, 1, 1, 1)
+
+        [Header(Effect Mask)]
+        _MaskTex ("Effect Mask (R channel)", 2D) = "white" {}
+        [Toggle] _InvertMask ("Invert Mask", Float) = 0
+        [Toggle(_MASK_TRIPLANAR)] _MaskTriplanar ("Mask Uses Triplanar (world space)", Float) = 0
+
+        [Header(Triplanar Settings)]
+        _TriplanarSharpness ("Triplanar Blend Sharpness", Range(0.5, 20)) = 2.0
+
+        [Header(Batik Plasma Settings)]
+        _BatikScale ("Batik Pattern Scale", Range(0.5, 20)) = 4.0
+        _PlasmaScale ("Plasma Swirl Scale", Range(0.5, 20)) = 3.0
+        _SwirlIntensity ("Swirl Intensity", Range(0, 5)) = 1.5
+        _SwirlSpeed ("Swirl Speed (Auto Mode)", Range(0, 5)) = 1.0
+        _Distortion ("Distortion Amount", Range(0, 3)) = 1.0
+        _WaxEdge ("Wax Crack Edge Width", Range(0, 0.5)) = 0.15
+        _WaxEdgeSharpness ("Wax Crack Sharpness", Range(1, 50)) = 10.0
+
+        [Header(Colors)]
+        _ColorA ("Plasma Color A", Color) = (0.1, 0.3, 0.8, 1)
+        _ColorB ("Plasma Color B", Color) = (0.8, 0.1, 0.5, 1)
+        _ColorC ("Plasma Color C", Color) = (0.1, 0.8, 0.4, 1)
+        _WaxColor ("Wax Crack Color", Color) = (0.02, 0.02, 0.02, 1)
+        _PlasmaBlend ("Plasma vs Base Blend", Range(0, 1)) = 0.7
+
+        [Header(Depth Effect)]
+        _DepthAmount ("Depth Amount", Range(0, 0.5)) = 0.0
+        _DepthFalloff ("Depth Falloff Distance (m)", Range(0.1, 5)) = 1.0
+
+        [Header(Emission)]
+        [Toggle(_ENABLE_EMISSION)] _EnableEmission ("Enable Emission", Float) = 1
+        _EmissionStrength ("Emission Strength", Range(0, 5)) = 1.0
+        _EmissionPulseSpeed ("Emission Pulse Speed", Range(0, 5)) = 0.5
+        _EmissionPulseAmount ("Emission Pulse Amount", Range(0, 1)) = 0.3
+
+        [Header(Animation Mode)]
+        [KeywordEnum(Auto, AudioLink)] _AnimMode ("Animation Mode", Float) = 0
+
+        [Header(AudioLink Settings)]
+        _ALBassReact ("Bass Reactivity", Range(0, 2)) = 1.0
+        _ALLowMidReact ("Low Mid Reactivity", Range(0, 2)) = 0.5
+        _ALHighMidReact ("High Mid Reactivity", Range(0, 2)) = 0.3
+        _ALTrebleReact ("Treble Reactivity", Range(0, 2)) = 0.2
+        _ALColorBlend ("AudioLink Color Blend", Range(0, 1)) = 0.5
+        _ALSwirlReact ("AudioLink Swirl Reactivity", Range(0, 3)) = 1.0
+        _ALEmissionBoost ("AudioLink Emission Boost", Range(0, 5)) = 2.0
+        _ALSmoothing ("AudioLink Smoothing", Range(0, 1)) = 0.5
+        _ALMinSpeed ("Min Base Speed", Range(0, 5)) = 0.2
+        _ALMaxSpeed ("Max Speed", Range(0, 5)) = 2.0
+
+        [Header(Hue Shift)]
+        [Toggle(_ENABLE_HUE_SHIFT)] _EnableHueShift ("Enable Hue Shift", Float) = 0
+        _HueShiftSpeed ("Hue Shift Speed", Range(0, 2)) = 0.2
+        _WaxHueShiftSpeed ("Wax Crack Hue Shift Speed", Range(0, 2)) = 0.0
+
+        [Header(Crack Normals)]
+        [Toggle(_ENABLE_CRACK_NORMALS)] _EnableCrackNormals ("Enable Crack Normals", Float) = 0
+        _CrackNormalStrength ("Crack Normal Strength", Range(0, 2)) = 0.5
+
+        [Header(Convection)]
+        [Toggle(_ENABLE_CONVECTION)] _EnableConvection ("Enable Convection", Float) = 0
+        _ConvectionScale ("Cell Scale", Range(0.5, 10)) = 2.0
+        _ConvectionSpeed ("Convection Speed", Range(0, 2)) = 0.3
+        _ConvectionBlend ("Convection Blend", Range(0, 1)) = 0.5
+        _ConvectionHotColor ("Hot Color", Color) = (1.0, 0.7, 0.2, 1)
+        _ConvectionCoolColor ("Cool Color", Color) = (0.3, 0.08, 0.02, 1)
+        _ConvectionSpotDensity ("Sunspot Density", Range(0, 1)) = 0.2
+        _ConvectionSpotColor ("Sunspot Color", Color) = (0.02, 0.01, 0.01, 1)
+    }
+
+    SubShader
+    {
+        // VRCFallback: what safety-blocked viewers see instead of this shader
+        // (_MainTex/_Color carry over to the fallback toon material).
+        Tags { "RenderType"="Opaque" "Queue"="Geometry" "VRCFallback"="Toon" }
+        LOD 200
+
+        // Shared uniforms, helpers, and pattern functions compiled into every pass.
+        // Keeps the ForwardBase and ForwardAdd fragment shaders in sync without duplication.
+        CGINCLUDE
+        #include "UnityCG.cginc"
+        #include "UnityLightingCommon.cginc"
+        #include "AutoLight.cginc"
+        #include "Packages/com.llealloo.audiolink/Runtime/Shaders/AudioLink.cginc"
+
+        sampler2D _MainTex;
+        float4 _MainTex_ST;
+        float4 _Color;
+
+        sampler2D _MaskTex;
+        float4 _MaskTex_ST;
+        float _InvertMask;
+
+        float _BatikScale;
+        float _PlasmaScale;
+        float _SwirlIntensity;
+        float _SwirlSpeed;
+        float _Distortion;
+        float _WaxEdge;
+        float _WaxEdgeSharpness;
+
+        float4 _ColorA;
+        float4 _ColorB;
+        float4 _ColorC;
+        float4 _WaxColor;
+        float _PlasmaBlend;
+
+        float _EmissionStrength;
+        float _EmissionPulseSpeed;
+        float _EmissionPulseAmount;
+
+        float _ALBassReact;
+        float _ALLowMidReact;
+        float _ALHighMidReact;
+        float _ALTrebleReact;
+        float _ALColorBlend;
+        float _ALSwirlReact;
+        float _ALEmissionBoost;
+        float _ALSmoothing;
+        float _ALMinSpeed;
+        float _ALMaxSpeed;
+        float _TriplanarSharpness;
+        float _DepthAmount;
+        float _DepthFalloff;
+
+        float _HueShiftSpeed;
+        float _WaxHueShiftSpeed;
+        float _CrackNormalStrength;
+
+        float _ConvectionScale;
+        float _ConvectionSpeed;
+        float _ConvectionBlend;
+        float4 _ConvectionHotColor;
+        float4 _ConvectionCoolColor;
+        float _ConvectionSpotDensity;
+        float4 _ConvectionSpotColor;
+
+        float _AnimMode;
+
+        // --- Hue shift ---
+
+        float3 rgb2hsv(float3 c)
+        {
+            float4 K = float4(0.0, -1.0/3.0, 2.0/3.0, -1.0);
+            float4 p = lerp(float4(c.bg, K.wz), float4(c.gb, K.xy), step(c.b, c.g));
+            float4 q = lerp(float4(p.xyw, c.r), float4(c.r, p.yzx), step(p.x, c.r));
+            float d = q.x - min(q.w, q.y);
+            return float3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+        }
+
+        float3 hsv2rgb(float3 c)
+        {
+            float4 K = float4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
+            float3 p = abs(frac(c.xxx + K.xyz) * 6.0 - K.www);
+            return c.z * lerp(K.xxx, saturate(p - K.xxx), c.y);
+        }
+
+        float3 hueShift(float3 col, float shift)
+        {
+            float3 hsv = rgb2hsv(col);
+            hsv.x = frac(hsv.x + shift);
+            return hsv2rgb(hsv);
+        }
+
+        // --- Noise & pattern helpers ---
+
+        // Constant rotation matrix for FBM octave decorrelation.
+        // Declared static const so the compiler guarantees folding —
+        // previously rebuilt inside fbm() on every one of the 9 calls per fragment.
+        static const float2x2 FBM_ROT = float2x2(
+            cos(0.5),  sin(0.5),
+            -sin(0.5), cos(0.5)
+        );
+
+        // Fast sin-free hash (shadertrixx pattern).
+        // Replaces the original sin()-based hash — sin() is ~4-8 ALU on GPU,
+        // frac/dot is ~1. Saves ~8 ALU per gradientNoise call across 30 octaves.
+        float2 hash2(float2 p)
+        {
+            float3 p3 = frac(float3(p.xyx) * float3(443.897, 441.423, 437.195));
+            p3 += dot(p3, p3.yzx + 19.19);
+            return frac(float2(p3.x + p3.y, p3.y + p3.z)) * 2.0 - 1.0;
+        }
+
+        float gradientNoise(float2 p)
+        {
+            float2 i = floor(p);
+            float2 f = frac(p);
+            float2 u = f * f * (3.0 - 2.0 * f);
+
+            return lerp(lerp(dot(hash2(i + float2(0, 0)), f - float2(0, 0)),
+                             dot(hash2(i + float2(1, 0)), f - float2(1, 0)), u.x),
+                        lerp(dot(hash2(i + float2(0, 1)), f - float2(0, 1)),
+                             dot(hash2(i + float2(1, 1)), f - float2(1, 1)), u.x), u.y);
+        }
+
+        float fbm(float2 p)
+        {
+            float value = 0.0;
+            float amplitude = 0.5;
+            static const float2 shift = float2(100.0, 100.0);
+            [unroll]
+            for (int i = 0; i < 3; i++)
+            {
+                value += amplitude * gradientNoise(p);
+                p = mul(FBM_ROT, p) * 2.0 + shift;
+                amplitude *= 0.5;
+            }
+            return value;
+        }
+
+        // Voronoi for batik wax-crack look
+        float voronoi(float2 p)
+        {
+            float2 i = floor(p);
+            float2 f = frac(p);
+            float minDist = 1.0;
+            float secondDist = 1.0;
+
+            [unroll]
+            for (int y = -1; y <= 1; y++)
+            {
+                [unroll]
+                for (int x = -1; x <= 1; x++)
+                {
+                    float2 neighbor = float2(x, y);
+                    float2 cellPoint = hash2(i + neighbor) * 0.5 + 0.5;
+                    float dist = length(neighbor + cellPoint - f);
+                    if (dist < minDist)
+                    {
+                        secondDist = minDist;
+                        minDist = dist;
+                    }
+                    else if (dist < secondDist)
+                    {
+                        secondDist = dist;
+                    }
+                }
+            }
+            return secondDist - minDist;
+        }
+
+        // Plasma pattern
+        float plasma(float2 uv, float time)
+        {
+            float v = 0.0;
+            v += sin(uv.x * 10.0 + time);
+            v += sin((uv.y * 10.0 + time) * 0.5);
+            v += sin((uv.x * 10.0 + uv.y * 10.0 + time) * 0.33);
+            // Fixed center, phase advances with time — rings always expand outward.
+            v += sin(sqrt(uv.x * uv.x + uv.y * uv.y + 1.0) * 10.0 + time * 0.8);
+            return v * 0.25;
+        }
+
+        // Compute batik plasma for a single 2D plane.
+        // depthOffset is applied only to the plasma UVs so the plasma appears at a
+        // different perceived depth than the wax cracks in stereo VR.
+        // antialiasFade is computed once from the 3D bakedPos in computeBatikTriplanar
+        // and passed here so all three planes share the same fade value — avoids seams
+        // at triplanar blend boundaries where per-plane fwidth values would diverge.
+        void computeBatikPlane(float2 coord, float batikScale, float plasmaScale,
+            float animTime, float audioSwirlMult, float audioDistortMult, float2 depthOffset, float antialiasFade,
+            out float plasmaVal, out float waxMask, out float2 crackGrad)
+        {
+            float2 uv_b = coord * batikScale;
+            float2 uv_p = coord * plasmaScale + depthOffset;
+
+            // Slow unidirectional scroll through FBM space — warp field evolves
+            // organically but the traversal never reverses, so no backwards rotation.
+            float swirlAngle = fbm(uv_p + float2(animTime * 0.04, animTime * 0.025)) * (_SwirlIntensity * (1.0 + audioSwirlMult));
+            float cosA = cos(swirlAngle);
+            float sinA = sin(swirlAngle);
+            float2 swirlUV = float2(
+                uv_p.x * cosA - uv_p.y * sinA,
+                uv_p.x * sinA + uv_p.y * cosA
+            );
+
+            float p1 = plasma(swirlUV, animTime);
+            float p2 = plasma(swirlUV * 1.5 + float2(3.1, 7.2), animTime * 0.7);
+            plasmaVal = saturate((p1 + p2) * 0.5 + 0.5);
+
+            float2 distortedUV = uv_b + float2(
+                fbm(uv_b + animTime * 0.15),
+                fbm(uv_b + float2(5.2, 1.3) + animTime * 0.15)
+            ) * (_Distortion * (1.0 + audioDistortMult));
+
+            float cracks = voronoi(distortedUV);
+            static const float EPS = 0.05;
+            crackGrad = float2(
+                voronoi(distortedUV + float2(EPS, 0)) - cracks,
+                voronoi(distortedUV + float2(0, EPS)) - cracks
+            ) * (1.0 / EPS);
+
+            crackGrad *= antialiasFade;
+            float fw = fwidth(cracks);
+            float edgeHalfWidth = max(fw, _WaxEdge / _WaxEdgeSharpness);
+            waxMask = (1.0 - smoothstep(_WaxEdge - edgeHalfWidth, _WaxEdge + edgeHalfWidth, cracks)) * antialiasFade;
+        }
+
+        // Run all three triplanar planes and blend. Also outputs the crack-derived bumped
+        // normal (object space) when _ENABLE_CRACK_NORMALS is active; otherwise passes
+        // through float3(0,0,1) as an unused sentinel.
+        void computeBatikTriplanar(
+            float3 bakedPos, float3 bakedNormal,
+            float animTime, float audioSwirlMult, float audioDistortMult,
+            float2 depthOffXY, float2 depthOffYZ, float2 depthOffXZ,
+            float3 triBlend,
+            out float plasmaVal, out float waxMask, out float3 bumpedNormal)
+        {
+            // Compute antialiasFade once from 3D bakedPos so all three planes share
+            // the same value. Per-plane fwidth diverges at blend seams; 3D fwidth doesn't.
+            float pixelFootprint = length(fwidth(bakedPos)) * _BatikScale;
+            float antialiasFade = 1.0 - smoothstep(0.05, 0.25, pixelFootprint);
+
+            float plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
+            float2 cgXY, cgYZ, cgXZ;
+            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffXY, antialiasFade, plasmaXY, waxXY, cgXY);
+            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffYZ, antialiasFade, plasmaYZ, waxYZ, cgYZ);
+            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffXZ, antialiasFade, plasmaXZ, waxXZ, cgXZ);
+
+            plasmaVal = plasmaXY * triBlend.z + plasmaYZ * triBlend.x + plasmaXZ * triBlend.y;
+            waxMask   = waxXY   * triBlend.z + waxYZ   * triBlend.x + waxXZ   * triBlend.y;
+
+            // Crack normals: reconstruct object-space normal from per-plane voronoi
+            // gradients (computed via finite differences). Each plane maps its 2D gradient
+            // to a local normal, then blend triplanarly.
+            #ifdef _ENABLE_CRACK_NORMALS
+                float3 nXY = float3(-cgXY.x, -cgXY.y, 1.0);
+                float3 nYZ = float3(1.0, -cgYZ.x, -cgYZ.y);
+                float3 nXZ = float3(-cgXZ.x, 1.0, -cgXZ.y);
+                bumpedNormal = normalize(nXY * triBlend.z + nYZ * triBlend.x + nXZ * triBlend.y);
+            #else
+                bumpedNormal = float3(0, 0, 1);
+            #endif
+        }
+
+        // Voronoi variant that also returns F1 (center distance) and a per-cell hash.
+        // The existing voronoi() only exposes F2-F1 (edge distance).
+        float3 convectionCell(float2 p)
+        {
+            float2 i = floor(p);
+            float2 f = frac(p);
+            float minDist = 8.0, secondDist = 8.0;
+            float2 minCell = 0;
+            [unroll]
+            for (int cy = -1; cy <= 1; cy++)
+            {
+                [unroll]
+                for (int cx = -1; cx <= 1; cx++)
+                {
+                    float2 neighbor = float2(cx, cy);
+                    float2 cellPt   = hash2(i + neighbor) * 0.5 + 0.5;
+                    float  dist     = length(neighbor + cellPt - f);
+                    if (dist < minDist) { secondDist = minDist; minDist = dist; minCell = i + neighbor; }
+                    else if (dist < secondDist) { secondDist = dist; }
+                }
+            }
+            // Hash the winning cell's grid coord for sunspot designation.
+            float h = frac(dot(minCell, float2(127.1, 311.7)) * 43758.5453);
+            return float3(minDist, secondDist - minDist, h);
+        }
+
+        // Solar granulation plane: FBM-drifted voronoi cells with hot centers,
+        // cool boundaries, and hash-selected sunspot regions.
+        void computeConvectionPlane(float2 coord, float animTime,
+            out float granuleVal, out float spotMask)
+        {
+            float2 uv = coord * _ConvectionScale;
+            float  t  = animTime * _ConvectionSpeed;
+
+            // Two FBM layers at different timescales to prevent axis-aligned streaking.
+            float2 drift = float2(
+                fbm(uv * 0.5 + float2(89.5, 23.1) + t * 0.15),
+                fbm(uv * 0.5 + float2(12.3, 67.8) + t * 0.11)
+            ) * 0.35;
+
+            float3 cell     = convectionCell(uv + drift);
+            float  F1       = cell.x;
+            float  edgeDist = cell.y; // F2 - F1: 0 at cell boundary, larger inside
+            float  cellHash = cell.z;
+
+            // pow(0.5) widens the hot centre so it fills most of the cell;
+            // the boundary term carves a dark lane at cell edges (edgeDist near 0),
+            // making cell structure clearly readable without relying on colour contrast alone.
+            float center   = pow(saturate(1.0 - F1 * 2.5), 0.5);
+            float boundary = 1.0 - smoothstep(0.0, 0.07, edgeDist);
+            granuleVal = saturate(center - boundary * 0.8);
+
+            // Sunspot: selected by hash, darkest at centre, fades toward edge.
+            spotMask = step(cellHash, _ConvectionSpotDensity) * saturate(1.0 - F1 * 3.5);
+        }
+
+        void computeConvectionTriplanar(
+            float3 bakedPos, float3 triBlend, float animTime,
+            out float granuleVal, out float spotMask)
+        {
+            float gXY, sXY, gYZ, sYZ, gXZ, sXZ;
+            computeConvectionPlane(bakedPos.xy,                       animTime, gXY, sXY);
+            computeConvectionPlane(bakedPos.yz + float2(41.7, 53.2), animTime, gYZ, sYZ);
+            computeConvectionPlane(bakedPos.xz + float2(29.8, 73.6), animTime, gXZ, sXZ);
+            granuleVal = gXY * triBlend.z + gYZ * triBlend.x + gXZ * triBlend.y;
+            spotMask   = sXY * triBlend.z + sYZ * triBlend.x + sXZ * triBlend.y;
+        }
+
+        // Compute triplanar blend weights from a normal vector.
+        float3 triplanarWeights(float3 n)
+        {
+            float3 w = abs(n);
+            w = pow(w, _TriplanarSharpness);
+            w /= max(w.x + w.y + w.z, 0.0001);
+            w = saturate(w - 0.05);
+            w /= max(w.x + w.y + w.z, 0.0001);
+            return w;
+        }
+
+        // Sample the effect mask, triplanar or UV, with invert.
+        float sampleMask(float2 uv, float3 worldPos, float3 worldNormal)
+        {
+            float mask;
+            #ifdef _MASK_TRIPLANAR
+                float3 mNorm = abs(worldNormal);
+                mNorm = pow(mNorm, _TriplanarSharpness);
+                mNorm /= max(mNorm.x + mNorm.y + mNorm.z, 0.0001);
+                float maskXY = tex2D(_MaskTex, worldPos.xy * _MaskTex_ST.xy + _MaskTex_ST.zw).r;
+                float maskYZ = tex2D(_MaskTex, worldPos.yz * _MaskTex_ST.xy + _MaskTex_ST.zw).r;
+                float maskXZ = tex2D(_MaskTex, worldPos.xz * _MaskTex_ST.xy + _MaskTex_ST.zw).r;
+                mask = maskXY * mNorm.z + maskYZ * mNorm.x + maskXZ * mNorm.y;
+            #else
+                mask = tex2D(_MaskTex, TRANSFORM_TEX(uv, _MaskTex)).r;
+            #endif
+            return lerp(mask, 1.0 - mask, _InvertMask);
+        }
+        ENDCG
+
+        // ------------------------------------------------------------------
+        // ForwardBase — main directional light + ambient + emission + AL
+        // ------------------------------------------------------------------
+        Pass
+        {
+            Tags { "LightMode" = "ForwardBase" }
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fwdbase
+            #pragma multi_compile_instancing
+            #pragma skip_variants DYNAMICLIGHTMAP_ON LIGHTMAP_ON LIGHTMAP_SHADOW_MIXING DIRLIGHTMAP_COMBINED
+            #pragma target 5.0
+            #pragma warning (default : 3206)
+
+            #pragma shader_feature_local _ANIMMODE_AUTO _ANIMMODE_AUDIOLINK
+            #pragma shader_feature_local _ENABLE_EMISSION
+            #pragma shader_feature_local _ENABLE_HUE_SHIFT
+            #pragma shader_feature_local _ENABLE_CRACK_NORMALS
+            #pragma shader_feature_local _ENABLE_CONVECTION
+            #pragma shader_feature_local _MASK_TRIPLANAR
+
+            struct appdata
+            {
+                float4 vertex    : POSITION;
+                float3 normal    : NORMAL;
+                float2 uv        : TEXCOORD0;
+                float3 bakedPos  : TEXCOORD2;
+                float3 bakedNormal : TEXCOORD3;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct v2f
+            {
+                float4 pos         : SV_POSITION;
+                float2 uv          : TEXCOORD0;
+                float3 worldNormal : TEXCOORD1;
+                float3 worldPos    : TEXCOORD2;
+                SHADOW_COORDS(3)
+                float3 bakedPos    : TEXCOORD4;
+                float3 bakedNormal : TEXCOORD5;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            v2f vert(appdata v)
+            {
+                v2f o;
+                UNITY_INITIALIZE_OUTPUT(v2f, o);
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.pos         = UnityObjectToClipPos(v.vertex);
+                o.uv          = TRANSFORM_TEX(v.uv, _MainTex);
+                o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                o.worldPos    = mul(unity_ObjectToWorld, v.vertex).xyz;
+                o.bakedPos    = v.bakedPos;
+                o.bakedNormal = normalize(v.bakedNormal);
+                TRANSFER_SHADOW(o);
+                return o;
+            }
+
+            float4 frag(v2f i) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+
+                // Normalize once, reuse throughout — each normalize() is a rsqrt+mul.
+                float3 worldNormal = normalize(i.worldNormal);
+
+                float4 baseTex = tex2D(_MainTex, i.uv) * _Color;
+                float  mask    = sampleMask(i.uv, i.worldPos, worldNormal);
+
+                // ---- Animation time & audio data ----
+                float animTime          = _Time.y * _SwirlSpeed;
+                float audioSwirlMult    = 0.0;
+                float audioDistortMult  = 0.0;
+                float audioIntensity    = 0.0;
+                float4 audioColor       = float4(0, 0, 0, 0);
+                float audioEmissionBoost = 0.0;
+
+                [branch]
+                if (_AnimMode > 0.5 && AudioLinkIsAvailable())
+                {
+                    // Live bands (x=0) vs ~16-frame history (x=16, ~270ms at 60fps).
+                    // Lerping between them gives true temporal smoothing rather than
+                    // the old approach of picking a single distant history column.
+                    float4 bandLive = float4(
+                        AudioLinkLerp(float2(0, 0)).r,
+                        AudioLinkLerp(float2(0, 1)).r,
+                        AudioLinkLerp(float2(0, 2)).r,
+                        AudioLinkLerp(float2(0, 3)).r
+                    );
+                    float4 bandDelay = float4(
+                        AudioLinkLerp(float2(16, 0)).r,
+                        AudioLinkLerp(float2(16, 1)).r,
+                        AudioLinkLerp(float2(16, 2)).r,
+                        AudioLinkLerp(float2(16, 3)).r
+                    );
+                    float4 bands  = lerp(bandLive, bandDelay, _ALSmoothing);
+                    float bass    = bands.x;
+                    float lowMid  = bands.y;
+                    float highMid = bands.z;
+                    float treble  = bands.w;
+
+                    audioIntensity = bass    * _ALBassReact
+                                   + lowMid  * _ALLowMidReact
+                                   + highMid * _ALHighMidReact
+                                   + treble  * _ALTrebleReact;
+
+                    // ColorChord strip — world pos for triplanar consistency.
+                    // WIDTH-1: AudioLinkLerp taps texel x+1, keeping both taps inside
+                    // the 128-wide strip (out-of-bounds loads are undefined off-D3D).
+                    float ccStripPos = frac(i.worldPos.x * 0.5 + i.worldPos.y * 0.3);
+                    audioColor = AudioLinkLerp(ALPASS_CCSTRIP + float2(ccStripPos * (AUDIOLINK_WIDTH - 1), 0));
+
+                    // Multiplicative modulation — amplitude scaling intensity, not shifting phase.
+                    // Scaling can't reverse direction, so no forward/back oscillation on beats.
+                    audioSwirlMult    = bass * _ALSwirlReact;
+                    // Capped at 0.5: beats may not push the crack warp past 1.5x the authored
+                    // _Distortion — beyond that, fwidth(cracks) inflates and the wax edge
+                    // smears across whole voronoi cells for the duration of the transient.
+                    audioDistortMult  = min((lowMid * _ALLowMidReact + highMid * _ALHighMidReact) * 0.5, 0.5);
+                    // Soft knee on the band sum: on a broadband hit all four bands pin at 1.0
+                    // in the same frame, so the raw sum reaches the total of the reactivity
+                    // sliders (up to 8). x/(1+x) asymptotes at 1, capping the boost at
+                    // _ALEmissionBoost so beat frames stay out of bloom-to-white territory.
+                    audioEmissionBoost = (audioIntensity / (1.0 + audioIntensity)) * _ALEmissionBoost;
+
+                    // Chronotensity: monotonically increasing time accumulated by AudioLink.
+                    // Unlike _Time.y * audioSpeed (which snaps backwards when speed drops after
+                    // a loud beat), chronotensity never decreases between frames.
+                    // _ALMinSpeed drives a wall-clock baseline; chronotensity adds beat-driven
+                    // acceleration up to _ALMaxSpeed on top.
+                    // Must be decoded with AudioLinkGetChronoTime (counter / 100000, the
+                    // _Time.y-scale decoder) — AudioLinkDecodeDataAsSeconds runs 100x faster
+                    // (enough to strobe the plasma per-frame on beats) and wraps at 27 bits.
+                    float chronoTime = AudioLinkGetChronoTime(0, 0);
+                    animTime = (_Time.y * _ALMinSpeed + chronoTime * max(0.0, _ALMaxSpeed - _ALMinSpeed)) * _SwirlSpeed;
+                }
+
+                // ---- Depth parallax (stereo depth in VR) ----
+                float2 depthOffXY = 0, depthOffYZ = 0, depthOffXZ = 0;
+                [branch]
+                if (_DepthAmount > 0)
+                {
+                    #if defined(USING_STEREO_MATRICES)
+                        float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
+                    #else
+                        float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
+                    #endif
+                    float camDist    = length(toCamera);
+                    float3 viewDir   = toCamera / max(camDist, 0.0001);
+                    float distScale  = _DepthFalloff / max(camDist, _DepthFalloff);
+                    float3 camRight  = normalize(UNITY_MATRIX_V[0].xyz);
+                    float3 viewHoriz = camRight * (dot(viewDir, camRight) * distScale) * _DepthAmount;
+                    depthOffXY = viewHoriz.xy;
+                    depthOffYZ = viewHoriz.yz;
+                    depthOffXZ = viewHoriz.xz;
+                }
+
+                // ---- Triplanar batik plasma (baked rest-pose UVs, stable on skinned meshes) ----
+                float3 bNorm = triplanarWeights(i.bakedNormal);
+
+                float plasmaVal, waxMask;
+                float3 bumpedNormal;
+                computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, audioSwirlMult, audioDistortMult,
+                    depthOffXY, depthOffYZ, depthOffXZ, bNorm,
+                    plasmaVal, waxMask, bumpedNormal);
+
+                // Strength lerps between the geometric normal and the fully bumped result.
+                #ifdef _ENABLE_CRACK_NORMALS
+                    worldNormal = normalize(lerp(worldNormal, bumpedNormal, saturate(_CrackNormalStrength)));
+                #endif
+
+                // ---- Color mixing ----
+                float3 plasmaColor = lerp(_ColorA.rgb, _ColorB.rgb, saturate(plasmaVal * 2.0));
+                plasmaColor = lerp(plasmaColor, _ColorC.rgb, saturate(plasmaVal * 2.0 - 1.0));
+
+                if (_AnimMode > 0.5)
+                    plasmaColor = lerp(plasmaColor, audioColor.rgb, _ALColorBlend * saturate(audioIntensity));
+
+                #ifdef _ENABLE_HUE_SHIFT
+                    plasmaColor = hueShift(plasmaColor, frac(_Time.y * _HueShiftSpeed * 0.1));
+                #endif
+
+                float3 waxColor    = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
+                float3 batikColor  = lerp(plasmaColor, waxColor, waxMask);
+                float3 finalColor  = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+
+                // ---- Convection ----
+                #ifdef _ENABLE_CONVECTION
+                {
+                    float convGranule, convSpot;
+                    computeConvectionTriplanar(i.bakedPos, bNorm, animTime, convGranule, convSpot);
+                    float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
+                    convColor = lerp(convColor, _ConvectionSpotColor.rgb, convSpot);
+                    finalColor = lerp(finalColor, convColor, _ConvectionBlend * mask);
+                }
+                #endif
+
+                // ---- Lighting ----
+                // Fix #3: in dark VRChat worlds _LightColor0 is black, collapsing diffuse
+                // to zero. When luminance is low, fall back to the SH probe dominant
+                // direction so specular/diffuse still reads correctly in unlit scenes.
+                float lightLum        = Luminance(_LightColor0.rgb);
+                float lightWeight     = smoothstep(0.0, 0.15, lightLum);
+                float3 probeDominant  = normalize(float3(unity_SHAr.r, unity_SHAg.g, unity_SHAb.b));
+                float3 effectiveLightDir = lerp(probeDominant, _WorldSpaceLightPos0.xyz, lightWeight);
+
+                float ndotl     = max(0.0, dot(worldNormal, effectiveLightDir));
+                float shadow    = SHADOW_ATTENUATION(i);
+                float3 lighting = _LightColor0.rgb * ndotl * shadow;
+                float3 ambient  = max(0, ShadeSH9(float4(worldNormal, 1.0)));
+                finalColor *= (lighting + ambient);
+
+                // ---- Emission ----
+                #ifdef _ENABLE_EMISSION
+                {
+                    // Fix #1: previous formula had incorrect operator precedence —
+                    // the * 0.5 + 0.5 remapping was floating outside the pulse group,
+                    // adding a constant +0.5 when _EmissionPulseAmount was 0.
+                    float sinVal = sin(_Time.y * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5;
+                    float pulse  = lerp(1.0, sinVal, _EmissionPulseAmount);
+
+                    float emissionMask = (1.0 - waxMask) * mask;
+                    float3 emission    = plasmaColor * _EmissionStrength * pulse * emissionMask;
+                    emission          += waxColor * _EmissionStrength * pulse * waxMask * mask;
+
+                    if (_AnimMode > 0.5)
+                        emission += plasmaColor * audioEmissionBoost * emissionMask;
+
+                    finalColor += emission;
+                }
+                #endif
+
+                return float4(finalColor, baseTex.a);
+            }
+            ENDCG
+        }
+
+        // ------------------------------------------------------------------
+        // ShadowCaster — minimal pass for correct shadow casting
+        // ------------------------------------------------------------------
+        Pass
+        {
+            Tags { "LightMode" = "ShadowCaster" }
+            Cull Back
+            CGPROGRAM
+            #pragma vertex vertShadow
+            #pragma fragment fragShadow
+            #pragma multi_compile_shadowcaster
+            #pragma multi_compile_instancing
+            #pragma target 5.0
+
+            struct appdata_shadow
+            {
+                float4 vertex : POSITION;
+                float3 normal : NORMAL;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct v2f_shadow
+            {
+                V2F_SHADOW_CASTER;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            v2f_shadow vertShadow(appdata_shadow v)
+            {
+                v2f_shadow o;
+                UNITY_INITIALIZE_OUTPUT(v2f_shadow, o);
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                TRANSFER_SHADOW_CASTER_NORMALOFFSET(o);
+                return o;
+            }
+
+            float4 fragShadow(v2f_shadow i) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                return 0;
+            }
+            ENDCG
+        }
+
+        // ------------------------------------------------------------------
+        // ForwardAdd — additional point/spot lights illuminate the full batik
+        // pattern, not just the base texture.
+        // Fix #4: bakedPos/bakedNormal now passed through so computeBatikTriplanar
+        // runs here too, keeping lighting consistent with the base pass.
+        // Uses auto animTime (no AudioLink — emission is base-pass only).
+        // ------------------------------------------------------------------
+        Pass
+        {
+            Tags { "LightMode" = "ForwardAdd" }
+            Blend One One
+            ZWrite Off
+
+            CGPROGRAM
+            #pragma vertex vertAdd
+            #pragma fragment fragAdd
+            #pragma multi_compile_fwdadd_fullshadows
+            #pragma multi_compile_instancing
+            #pragma target 5.0
+
+            #pragma shader_feature_local _ENABLE_CRACK_NORMALS
+            #pragma shader_feature_local _ENABLE_CONVECTION
+            #pragma shader_feature_local _MASK_TRIPLANAR
+
+            struct appdata_add
+            {
+                float4 vertex      : POSITION;
+                float3 normal      : NORMAL;
+                float2 uv          : TEXCOORD0;
+                float3 bakedPos    : TEXCOORD2;
+                float3 bakedNormal : TEXCOORD3;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct v2f_add
+            {
+                float4 pos         : SV_POSITION;
+                float2 uv          : TEXCOORD0;
+                float3 worldNormal : TEXCOORD1;
+                float3 worldPos    : TEXCOORD2;
+                SHADOW_COORDS(3)
+                float3 bakedPos    : TEXCOORD4;
+                float3 bakedNormal : TEXCOORD5;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            v2f_add vertAdd(appdata_add v)
+            {
+                v2f_add o;
+                UNITY_INITIALIZE_OUTPUT(v2f_add, o);
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.pos         = UnityObjectToClipPos(v.vertex);
+                o.uv          = TRANSFORM_TEX(v.uv, _MainTex);
+                o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                o.worldPos    = mul(unity_ObjectToWorld, v.vertex).xyz;
+                o.bakedPos    = v.bakedPos;
+                o.bakedNormal = normalize(v.bakedNormal);
+                TRANSFER_SHADOW(o);
+                return o;
+            }
+
+            fixed4 fragAdd(v2f_add i) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+
+                float3 worldNormal = normalize(i.worldNormal);
+                float4 baseTex     = tex2D(_MainTex, i.uv) * _Color;
+                float  mask        = sampleMask(i.uv, i.worldPos, worldNormal);
+
+                // Auto animation time — no AudioLink in add pass (emission is base only).
+                float animTime = _Time.y * _SwirlSpeed;
+
+                float3 bNorm = triplanarWeights(i.bakedNormal);
+
+                float plasmaVal, waxMask;
+                float3 bumpedNormal;
+                computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, 0.0, 0.0,
+                    (float2)0, (float2)0, (float2)0, bNorm,
+                    plasmaVal, waxMask, bumpedNormal);
+
+                #ifdef _ENABLE_CRACK_NORMALS
+                    worldNormal = normalize(lerp(worldNormal, bumpedNormal, saturate(_CrackNormalStrength)));
+                #endif
+
+                float3 plasmaColor  = lerp(_ColorA.rgb, _ColorB.rgb, saturate(plasmaVal * 2.0));
+                plasmaColor         = lerp(plasmaColor, _ColorC.rgb, saturate(plasmaVal * 2.0 - 1.0));
+                float3 waxColor     = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
+                float3 batikColor   = lerp(plasmaColor, waxColor, waxMask);
+                float3 surfaceColor = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+
+                #ifdef _ENABLE_CONVECTION
+                {
+                    float convGranule, convSpot;
+                    computeConvectionTriplanar(i.bakedPos, bNorm, animTime, convGranule, convSpot);
+                    float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
+                    convColor = lerp(convColor, _ConvectionSpotColor.rgb, convSpot);
+                    surfaceColor = lerp(surfaceColor, convColor, _ConvectionBlend * mask);
+                }
+                #endif
+
+                float3 lightDir;
+                #if defined(POINT) || defined(SPOT) || defined(POINT_COOKIE)
+                    lightDir = normalize(_WorldSpaceLightPos0.xyz - i.worldPos);
+                #else
+                    lightDir = normalize(_WorldSpaceLightPos0.xyz);
+                #endif
+
+                float ndotl    = max(0.0, dot(worldNormal, lightDir));
+                float atten    = SHADOW_ATTENUATION(i);
+                float3 diffuse = surfaceColor * _LightColor0.rgb * ndotl * atten;
+
+                return float4(diffuse, 1.0);
+            }
+            ENDCG
+        }
+    }
+
+    FallBack "Diffuse"
+}
