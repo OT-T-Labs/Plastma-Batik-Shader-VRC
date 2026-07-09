@@ -13,6 +13,8 @@
 //      pattern time plus band-reactive swirl, distortion and emission
 //      (soft-knee limited so beat transients cannot bloom to white),
 //      and an optional ColorChord color blend.
+//    - Plasma styles: Classic (quasi-periodic sine plasma) or Marble
+//      (domain-warped noise — aperiodic ink-marbling).
 //    - Emission with pulse, hue shift, crack-derived normal bumping,
 //      solar-convection overlay, stereo depth parallax, and effect masking
 //      (UV or world-space triplanar).
@@ -61,6 +63,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _TriplanarSharpness ("Triplanar Blend Sharpness", Range(0.5, 20)) = 2.0
 
         [Header(Batik Plasma Settings)]
+        [KeywordEnum(Classic, Marble)] _PlasmaStyle ("Plasma Style", Float) = 0
         _BatikScale ("Batik Pattern Scale", Range(0.5, 20)) = 4.0
         _PlasmaScale ("Plasma Swirl Scale", Range(0.5, 20)) = 3.0
         _SwirlIntensity ("Swirl Intensity", Range(0, 5)) = 1.5
@@ -96,6 +99,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _ALTrebleReact ("Treble Reactivity", Range(0, 2)) = 0.2
         _ALColorBlend ("AudioLink Color Blend", Range(0, 1)) = 0.5
         _ALSwirlReact ("AudioLink Swirl Reactivity", Range(0, 3)) = 1.0
+        _ALCrackReact ("Crack Bass Reactivity", Range(0, 2)) = 1.0
+        _ALFlowReact ("Pattern Flow Reactivity", Range(0, 2)) = 0.5
         _ALEmissionBoost ("AudioLink Emission Boost", Range(0, 5)) = 2.0
         _ALSmoothing ("AudioLink Smoothing", Range(0, 1)) = 0.5
         _ALMinSpeed ("Min Base Speed", Range(0, 5)) = 0.2
@@ -119,6 +124,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _ConvectionCoolColor ("Cool Color", Color) = (0.3, 0.08, 0.02, 1)
         _ConvectionSpotDensity ("Sunspot Density", Range(0, 1)) = 0.2
         _ConvectionSpotColor ("Sunspot Color", Color) = (0.02, 0.01, 0.01, 1)
+        _ConvectionSpotHueSpeed ("Sunspot Hue Shift Speed", Range(0, 2)) = 0.1
     }
 
     SubShader
@@ -168,6 +174,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float _ALTrebleReact;
         float _ALColorBlend;
         float _ALSwirlReact;
+        float _ALCrackReact;
+        float _ALFlowReact;
         float _ALEmissionBoost;
         float _ALSmoothing;
         float _ALMinSpeed;
@@ -187,6 +195,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float4 _ConvectionCoolColor;
         float _ConvectionSpotDensity;
         float4 _ConvectionSpotColor;
+        float _ConvectionSpotHueSpeed;
 
         float _AnimMode;
 
@@ -293,15 +302,20 @@ Shader "OTT Labs/Batik Plasma Swirl"
             return secondDist - minDist;
         }
 
-        // Plasma pattern
+        // Plasma pattern (Classic style).
+        // Quasi-periodic wave set: directions at golden-angle spacing with
+        // incommensurate (phi / sqrt2) frequency and rate ratios. A sum of
+        // incommensurate sinusoids never exactly re-aligns, so the pattern has
+        // no visible spatial tile and no temporal loop — commensurate ratios
+        // (10/5/3.33, rates 1/0.5/0.33/0.8) made the old version repeat.
         float plasma(float2 uv, float time)
         {
             float v = 0.0;
             v += sin(uv.x * 10.0 + time);
-            v += sin((uv.y * 10.0 + time) * 0.5);
-            v += sin((uv.x * 10.0 + uv.y * 10.0 + time) * 0.33);
+            v += sin(dot(uv, float2(-0.7374, 0.6756)) * 6.1803 + time * 0.6180);
+            v += sin(dot(uv, float2(0.0874, -0.9962)) * 3.8197 + time * 0.3820);
             // Fixed center, phase advances with time — rings always expand outward.
-            v += sin(sqrt(uv.x * uv.x + uv.y * uv.y + 1.0) * 10.0 + time * 0.8);
+            v += sin(sqrt(uv.x * uv.x + uv.y * uv.y + 1.0) * 7.0711 + time * 0.7071);
             return v * 0.25;
         }
 
@@ -312,7 +326,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // and passed here so all three planes share the same fade value — avoids seams
         // at triplanar blend boundaries where per-plane fwidth values would diverge.
         void computeBatikPlane(float2 coord, float batikScale, float plasmaScale,
-            float animTime, float audioSwirlMult, float audioDistortMult, float2 depthOffset, float antialiasFade,
+            float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
+            float2 depthOffset, float antialiasFade,
             out float plasmaVal, out float waxMask, out float2 crackGrad)
         {
             float2 uv_b = coord * batikScale;
@@ -320,7 +335,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
             // Slow unidirectional scroll through FBM space — warp field evolves
             // organically but the traversal never reverses, so no backwards rotation.
-            float swirlAngle = fbm(uv_p + float2(animTime * 0.04, animTime * 0.025)) * (_SwirlIntensity * (1.0 + audioSwirlMult));
+            // swirlSpin adds a monotonic global rotation (audio-ratcheted, pre-wrapped
+            // to 2π) — an envelope-scaled angle would twist and untwist on every beat.
+            float swirlAngle = fbm(uv_p + float2(animTime * 0.04, animTime * 0.025)) * _SwirlIntensity + swirlSpin;
             float cosA = cos(swirlAngle);
             float sinA = sin(swirlAngle);
             float2 swirlUV = float2(
@@ -328,13 +345,29 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 uv_p.x * sinA + uv_p.y * cosA
             );
 
-            float p1 = plasma(swirlUV, animTime);
-            float p2 = plasma(swirlUV * 1.5 + float2(3.1, 7.2), animTime * 0.7);
-            plasmaVal = saturate((p1 + p2) * 0.5 + 0.5);
+            #ifdef _PLASMASTYLE_MARBLE
+                // Domain-warped fbm ("marble"): the inner fbm pair warps the outer
+                // fbm's sampling domain — ink-in-water marbling. Hash noise is
+                // aperiodic and every scroll offset rides the monotonic animTime,
+                // so the veins flow forward with the music and never repeat.
+                float2 q = float2(
+                    fbm(swirlUV + float2(animTime * 0.030, animTime * 0.021)),
+                    fbm(swirlUV + float2(5.2, 1.3) + float2(animTime * 0.026, animTime * 0.034))
+                );
+                plasmaVal = saturate(fbm(swirlUV + q * 1.8 + float2(animTime * 0.02, 0.0)) * 1.6 + 0.5);
+            #else
+                float p1 = plasma(swirlUV, animTime);
+                float p2 = plasma(swirlUV * 1.5 + float2(3.1, 7.2), animTime * 0.7);
+                plasmaVal = saturate((p1 + p2) * 0.5 + 0.5);
+            #endif
 
+            // The crack warp field scrolls on crackTime — a monotonic clock that bass
+            // ratchets forward via chronotensity. Hits push the pattern in ONE
+            // direction and it holds between hits; scaling the warp gain with the
+            // bass envelope instead would lunge the pattern out and retract it.
             float2 distortedUV = uv_b + float2(
-                fbm(uv_b + animTime * 0.15),
-                fbm(uv_b + float2(5.2, 1.3) + animTime * 0.15)
+                fbm(uv_b + crackTime * 0.15),
+                fbm(uv_b + float2(5.2, 1.3) + crackTime * 0.15)
             ) * (_Distortion * (1.0 + audioDistortMult));
 
             float cracks = voronoi(distortedUV);
@@ -344,7 +377,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 voronoi(distortedUV + float2(0, EPS)) - cracks
             ) * (1.0 / EPS);
 
-            crackGrad *= antialiasFade;
+            // Bass deepens the crack-normal emboss — a depth pop, not motion; the
+            // field's forward motion comes from crackTime above.
+            crackGrad *= antialiasFade * (1.0 + audioCrackMult);
             float fw = fwidth(cracks);
             float edgeHalfWidth = max(fw, _WaxEdge / _WaxEdgeSharpness);
             waxMask = (1.0 - smoothstep(_WaxEdge - edgeHalfWidth, _WaxEdge + edgeHalfWidth, cracks)) * antialiasFade;
@@ -355,7 +390,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // through float3(0,0,1) as an unused sentinel.
         void computeBatikTriplanar(
             float3 bakedPos, float3 bakedNormal,
-            float animTime, float audioSwirlMult, float audioDistortMult,
+            float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
             float2 depthOffXY, float2 depthOffYZ, float2 depthOffXZ,
             float3 triBlend,
             out float plasmaVal, out float waxMask, out float3 bumpedNormal)
@@ -367,9 +402,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
             float plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
             float2 cgXY, cgYZ, cgXZ;
-            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffXY, antialiasFade, plasmaXY, waxXY, cgXY);
-            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffYZ, antialiasFade, plasmaYZ, waxYZ, cgYZ);
-            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, audioSwirlMult, audioDistortMult, depthOffXZ, antialiasFade, plasmaXZ, waxXZ, cgXZ);
+            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffXY, antialiasFade, plasmaXY, waxXY, cgXY);
+            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffYZ, antialiasFade, plasmaYZ, waxYZ, cgYZ);
+            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffXZ, antialiasFade, plasmaXZ, waxXZ, cgXZ);
 
             plasmaVal = plasmaXY * triBlend.z + plasmaYZ * triBlend.x + plasmaXZ * triBlend.y;
             waxMask   = waxXY   * triBlend.z + waxYZ   * triBlend.x + waxXZ   * triBlend.y;
@@ -501,6 +536,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma warning (default : 3206)
 
             #pragma shader_feature_local _ANIMMODE_AUTO _ANIMMODE_AUDIOLINK
+            #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
             #pragma shader_feature_local _ENABLE_EMISSION
             #pragma shader_feature_local _ENABLE_HUE_SHIFT
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
@@ -557,8 +593,11 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
                 // ---- Animation time & audio data ----
                 float animTime          = _Time.y * _SwirlSpeed;
-                float audioSwirlMult    = 0.0;
+                float crackTime         = animTime;
+                float flowTime          = animTime;
+                float audioSwirlSpin    = 0.0;
                 float audioDistortMult  = 0.0;
+                float audioCrackMult    = 0.0;
                 float audioIntensity    = 0.0;
                 float4 audioColor       = float4(0, 0, 0, 0);
                 float audioEmissionBoost = 0.0;
@@ -598,13 +637,14 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float ccStripPos = frac(i.worldPos.x * 0.5 + i.worldPos.y * 0.3);
                     audioColor = AudioLinkLerp(ALPASS_CCSTRIP + float2(ccStripPos * (AUDIOLINK_WIDTH - 1), 0));
 
-                    // Multiplicative modulation — amplitude scaling intensity, not shifting phase.
-                    // Scaling can't reverse direction, so no forward/back oscillation on beats.
-                    audioSwirlMult    = bass * _ALSwirlReact;
                     // Capped at 0.5: beats may not push the crack warp past 1.5x the authored
                     // _Distortion — beyond that, fwidth(cracks) inflates and the wax edge
                     // smears across whole voronoi cells for the duration of the transient.
                     audioDistortMult  = min((lowMid * _ALLowMidReact + highMid * _ALHighMidReact) * 0.5, 0.5);
+                    // Bass reactivity for the crack layer, depth component: deepens the
+                    // normal emboss on hits. Capped at 1 to keep normals sane.
+                    // (The motion component is crackTime, set below.)
+                    audioCrackMult    = min(bass * _ALCrackReact, 1.0);
                     // Soft knee on the band sum: on a broadband hit all four bands pin at 1.0
                     // in the same frame, so the raw sum reaches the total of the reactivity
                     // sliders (up to 8). x/(1+x) asymptotes at 1, capping the boost at
@@ -621,6 +661,19 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     // (enough to strobe the plasma per-frame on beats) and wraps at 27 bits.
                     float chronoTime = AudioLinkGetChronoTime(0, 0);
                     animTime = (_Time.y * _ALMinSpeed + chronoTime * max(0.0, _ALMaxSpeed - _ALMinSpeed)) * _SwirlSpeed;
+
+                    // Crack-field clock: bass hits ratchet the warp field FORWARD via
+                    // the monotonic chronotensity accumulator — it advances on onsets,
+                    // holds between them, and can never run backwards.
+                    crackTime = animTime + chronoTime * _ALCrackReact;
+                    // Same forward ratchet for the plasma/swirl/convection clock —
+                    // waves surge ahead on hits, drift at _ALMinSpeed between them.
+                    flowTime  = animTime + chronoTime * _ALFlowReact;
+                    // Swirl: monotonic forward rotation ratcheted by chronotensity —
+                    // hits kick the spin ahead, it never twists back. Wrapped to 2π
+                    // (rotation is periodic, so the wrap is seamless and sin/cos
+                    // precision holds over long sessions). 0.15 tunes rad-per-chrono-unit.
+                    audioSwirlSpin = fmod(chronoTime * (_ALSwirlReact * 0.15), 6.2831853);
                 }
 
                 // ---- Depth parallax (stereo depth in VR) ----
@@ -648,7 +701,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
                 float plasmaVal, waxMask;
                 float3 bumpedNormal;
-                computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, audioSwirlMult, audioDistortMult,
+                computeBatikTriplanar(i.bakedPos, i.bakedNormal, flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult,
                     depthOffXY, depthOffYZ, depthOffXZ, bNorm,
                     plasmaVal, waxMask, bumpedNormal);
 
@@ -676,9 +729,11 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 #ifdef _ENABLE_CONVECTION
                 {
                     float convGranule, convSpot;
-                    computeConvectionTriplanar(i.bakedPos, bNorm, animTime, convGranule, convSpot);
+                    computeConvectionTriplanar(i.bakedPos, bNorm, flowTime, convGranule, convSpot);
                     float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
-                    convColor = lerp(convColor, _ConvectionSpotColor.rgb, convSpot);
+                    // Sunspots drift through hue on a wall clock, independent of audio.
+                    float3 spotColor = hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1));
+                    convColor = lerp(convColor, spotColor, convSpot);
                     finalColor = lerp(finalColor, convColor, _ConvectionBlend * mask);
                 }
                 #endif
@@ -789,6 +844,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma multi_compile_instancing
             #pragma target 5.0
 
+            #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
             #pragma shader_feature_local _ENABLE_CONVECTION
             #pragma shader_feature_local _MASK_TRIPLANAR
@@ -847,7 +903,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
                 float plasmaVal, waxMask;
                 float3 bumpedNormal;
-                computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, 0.0, 0.0,
+                computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, animTime, 0.0, 0.0, 0.0,
                     (float2)0, (float2)0, (float2)0, bNorm,
                     plasmaVal, waxMask, bumpedNormal);
 
@@ -866,7 +922,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float convGranule, convSpot;
                     computeConvectionTriplanar(i.bakedPos, bNorm, animTime, convGranule, convSpot);
                     float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
-                    convColor = lerp(convColor, _ConvectionSpotColor.rgb, convSpot);
+                    convColor = lerp(convColor, hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1)), convSpot);
                     surfaceColor = lerp(surfaceColor, convColor, _ConvectionBlend * mask);
                 }
                 #endif

@@ -87,6 +87,8 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _ALTrebleReact ("Treble Reactivity", Range(0, 2)) = 0.2
         _ALColorBlend ("AudioLink Color Blend", Range(0, 1)) = 0.5
         _ALSwirlReact ("AudioLink Swirl Reactivity", Range(0, 3)) = 1.0
+        _ALCrackReact ("Crack Bass Reactivity", Range(0, 2)) = 1.0
+        _ALFlowReact ("Pattern Flow Reactivity", Range(0, 2)) = 0.5
         _ALEmissionBoost ("AudioLink Emission Boost", Range(0, 5)) = 2.0
         _ALSmoothing ("AudioLink Smoothing", Range(0, 1)) = 0.5
         _ALMinSpeed ("Min Base Speed", Range(0, 5)) = 0.2
@@ -176,11 +178,13 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
             half  _ALTrebleReact;
             half  _ALColorBlend;
             half  _ALSwirlReact;
+            half  _ALCrackReact;
             half  _ALEmissionBoost;
             half  _ALSmoothing;
             // Time-domain uniforms stay float — they multiply into animTime.
             float _ALMinSpeed;
             float _ALMaxSpeed;
+            float _ALFlowReact;
 
             half  _EnableHueShift;
             half  _HueShiftSpeed;
@@ -255,37 +259,41 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
             }
 
             // Single-octave batik plane (3x cheaper than the 3-octave FBM on PC)
-            void computeBatikPlane(float2 coord, float animTime, half audioSwirlMult, half audioDistortMult,
-                float antialiasFade, half crackNormalsOn,
+            void computeBatikPlane(float2 coord, float animTime, float crackTime, float swirlSpin, half audioDistortMult,
+                half audioCrackMult, float antialiasFade, half crackNormalsOn,
                 out half plasmaVal, out half waxMask, out float2 crackGrad)
             {
                 float2 uv_b = coord * _BatikScale;
                 float2 uv_p = coord * _PlasmaScale;
 
-                // Multiplicative audio modulation, matching PC — scaling the swirl
-                // intensity can't reverse direction, so beats never snap the pattern
-                // backwards (an additive time/phase offset would).
                 // Scroll speed and the 0.5 amplitude match PC's fbm (dominant octave
                 // weight 0.5), so shared material values give the same swirl strength.
+                // swirlSpin adds a monotonic global rotation (audio-ratcheted,
+                // pre-wrapped to 2π) — an envelope-scaled angle would twist and
+                // untwist on every beat (matches PC).
                 float swirlAngle = gradientNoise(uv_p + float2(animTime * 0.04, animTime * 0.025)) * 0.5
-                                 * (_SwirlIntensity * (1.0 + audioSwirlMult));
+                                 * _SwirlIntensity + swirlSpin;
                 float cosA = cos(swirlAngle);
                 float sinA = sin(swirlAngle);
                 float2 swirlUV = float2(uv_p.x * cosA - uv_p.y * sinA,
                                         uv_p.x * sinA + uv_p.y * cosA);
 
+                // Quasi-periodic wave set: golden-angle second direction with
+                // incommensurate (phi / sqrt2) frequency and rate ratios — the
+                // pattern never visibly tiles or loops (matches PC's Classic style).
                 half v = sin(swirlUV.x * 10.0 + animTime)
-                       + sin((swirlUV.y * 10.0 + animTime) * 0.5);
-                // Fixed center, phase advances with time — rings always expand outward
-                // (matches PC; an orbiting center sloshes back and forth on beats).
-                v += sin(sqrt(swirlUV.x * swirlUV.x + swirlUV.y * swirlUV.y + 1.0) * 10.0 + animTime * 0.8);
+                       + sin(dot(swirlUV, float2(-0.7374, 0.6756)) * 6.1803 + animTime * 0.6180);
+                // Fixed center, phase advances with time — rings always expand outward.
+                v += sin(sqrt(swirlUV.x * swirlUV.x + swirlUV.y * swirlUV.y + 1.0) * 7.0711 + animTime * 0.7071);
                 plasmaVal = saturate(v * 0.333 + 0.5);
 
                 // 0.5 matches PC's fbm amplitude, keeping _Distortion calibrated the
-                // same across both shader versions.
+                // same across both shader versions. The warp field scrolls on
+                // crackTime — a monotonic clock bass ratchets forward (matches PC);
+                // scaling the gain with the bass envelope would oscillate the pattern.
                 float2 distortedUV = uv_b + float2(
-                    gradientNoise(uv_b + animTime * 0.15),
-                    gradientNoise(uv_b + float2(5.2, 1.3) + animTime * 0.15)
+                    gradientNoise(uv_b + crackTime * 0.15),
+                    gradientNoise(uv_b + float2(5.2, 1.3) + crackTime * 0.15)
                 ) * (0.5 * _Distortion * (1.0 + audioDistortMult));
 
                 float cracks = voronoi(distortedUV);
@@ -298,10 +306,11 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 if (crackNormalsOn > 0.5)
                 {
                     static const float EPS = 0.05;
+                    // Bass deepens the emboss as well as warping the field (matches PC).
                     crackGrad = float2(
                         voronoi(distortedUV + float2(EPS, 0)) - cracks,
                         voronoi(distortedUV + float2(0, EPS)) - cracks
-                    ) * (1.0 / EPS) * antialiasFade;
+                    ) * (1.0 / EPS) * antialiasFade * (1.0 + audioCrackMult);
                 }
 
                 // Floor matches PC's default edge half-width (_WaxEdge / _WaxEdgeSharpness
@@ -340,11 +349,14 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 half mask = tex2D(_MaskTex, maskUV).r;
                 mask = lerp(mask, 1.0 - mask, _InvertMask);
 
-                float animTime = fmod(_Time.y, 1000.0) * _SwirlSpeed;
+                float animTime  = fmod(_Time.y, 1000.0) * _SwirlSpeed;
+                float crackTime = animTime;
+                float flowTime  = animTime;
                 half audioIntensity    = 0.0;
                 half4 audioColor       = half4(0, 0, 0, 0);
-                half audioSwirlMult    = 0.0;
+                float audioSwirlSpin   = 0.0;
                 half audioDistortMult  = 0.0;
+                half audioCrackMult    = 0.0;
                 half audioEmissionBoost = 0.0;
                 bool audioActive       = false;
 
@@ -378,10 +390,13 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                     float ccStripPos = frac(i.worldPos.x * 0.5 + i.worldPos.y * 0.3);
                     audioColor = AudioLinkLerp(ALPASS_CCSTRIP + float2(ccStripPos * (AUDIOLINK_WIDTH - 1), 0));
 
-                    audioSwirlMult   = bass * _ALSwirlReact;
                     // Capped at 0.5: beats may not push the crack warp past 1.5x the
                     // authored _Distortion (matches PC).
                     audioDistortMult = min((lowMid * _ALLowMidReact + highMid * _ALHighMidReact) * (half)0.5, (half)0.5);
+                    // Bass reactivity for the crack layer, depth component: deepens the
+                    // normal emboss on hits, capped at 1 to keep normals sane.
+                    // (The motion component is crackTime, set below — matches PC.)
+                    audioCrackMult   = min(bass * _ALCrackReact, (half)1.0);
                     // Soft knee: all four bands pin at 1.0 together on a broadband hit,
                     // so the raw sum reaches the total of the reactivity sliders. x/(1+x)
                     // caps the boost at _ALEmissionBoost so beat frames can't bloom to
@@ -395,6 +410,19 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                     // (matches PC). fmod keeps trig/hash arguments precision-safe.
                     float chronoTime = AudioLinkGetChronoTime(0, 0);
                     animTime = fmod(_Time.y * _ALMinSpeed + chronoTime * max(0.0, _ALMaxSpeed - _ALMinSpeed), 1000.0) * _SwirlSpeed;
+
+                    // Crack-field clock: bass hits ratchet the warp field FORWARD via
+                    // the monotonic chronotensity accumulator — advances on onsets,
+                    // holds between them, never runs backwards. fmod keeps the sum
+                    // precision-safe (mobile time-wrap policy).
+                    crackTime = animTime + fmod(chronoTime * _ALCrackReact, 1000.0);
+                    // Same forward ratchet for the plasma/swirl clock — waves surge
+                    // ahead on hits, drift at _ALMinSpeed between them (matches PC).
+                    flowTime  = animTime + fmod(chronoTime * _ALFlowReact, 1000.0);
+                    // Swirl: monotonic forward rotation ratcheted by chronotensity —
+                    // hits kick the spin ahead, it never twists back. Wrapped to 2π,
+                    // so the wrap is seamless and precision holds (matches PC).
+                    audioSwirlSpin = fmod(chronoTime * ((float)_ALSwirlReact * 0.15), 6.2831853);
                     audioActive = true;
                 }
 
@@ -413,9 +441,9 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
 
                 half plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
                 float2 cgXY, cgYZ, cgXZ;
-                computeBatikPlane(i.bakedPos.xy,                      animTime, audioSwirlMult, audioDistortMult, antialiasFade, _EnableCrackNormals, plasmaXY, waxXY, cgXY);
-                computeBatikPlane(i.bakedPos.yz + float2(17.3, 31.7), animTime, audioSwirlMult, audioDistortMult, antialiasFade, _EnableCrackNormals, plasmaYZ, waxYZ, cgYZ);
-                computeBatikPlane(i.bakedPos.xz + float2(59.1, 23.4), animTime, audioSwirlMult, audioDistortMult, antialiasFade, _EnableCrackNormals, plasmaXZ, waxXZ, cgXZ);
+                computeBatikPlane(i.bakedPos.xy,                      flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXY, waxXY, cgXY);
+                computeBatikPlane(i.bakedPos.yz + float2(17.3, 31.7), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaYZ, waxYZ, cgYZ);
+                computeBatikPlane(i.bakedPos.xz + float2(59.1, 23.4), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXZ, waxXZ, cgXZ);
 
                 half plasmaVal = plasmaXY * bNorm.z + plasmaYZ * bNorm.x + plasmaXZ * bNorm.y;
                 half waxMask   = waxXY    * bNorm.z + waxYZ    * bNorm.x + waxXZ    * bNorm.y;
