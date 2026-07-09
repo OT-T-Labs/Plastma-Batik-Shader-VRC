@@ -15,9 +15,12 @@
 //      and an optional ColorChord color blend.
 //    - Plasma styles: Classic (quasi-periodic sine plasma) or Marble
 //      (domain-warped noise — aperiodic ink-marbling).
+//    - Layer depth cues: wax contact shadow + under-glow seams, bevel
+//      glint, and optional height-occlusion compositing (layers interlock
+//      by procedural height).
 //    - Emission with pulse, hue shift, crack-derived normal bumping,
-//      solar-convection overlay, stereo depth parallax, and effect masking
-//      (UV or world-space triplanar).
+//      solar-convection overlay, and effect masking (UV or world-space
+//      triplanar).
 //
 //  Passes: ForwardBase (light + ambient + emission + AudioLink),
 //          ForwardAdd (point/spot lights), ShadowCaster.
@@ -78,10 +81,19 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _ColorC ("Plasma Color C", Color) = (0.1, 0.8, 0.4, 1)
         _WaxColor ("Wax Crack Color", Color) = (0.02, 0.02, 0.02, 1)
         _PlasmaBlend ("Plasma vs Base Blend", Range(0, 1)) = 0.7
+        _PlasmaAlpha ("Plasma Opacity", Range(0, 1)) = 1.0
 
-        [Header(Depth Effect)]
-        _DepthAmount ("Depth Amount", Range(0, 0.5)) = 0.0
-        _DepthFalloff ("Depth Falloff Distance (m)", Range(0.1, 5)) = 1.0
+        [Header(Layer Depth Cues)]
+        _CrackShadow ("Crack Contact Shadow", Range(0, 1)) = 0.4
+        _CrackShadowWidth ("Contact Shadow Width", Range(0.01, 0.5)) = 0.12
+        _CrackGlow ("Crack Under Glow", Range(0, 3)) = 0.5
+        _BevelStrength ("Wax Bevel Glint", Range(0, 2)) = 0.5
+        _BevelSharpness ("Wax Bevel Sharpness", Range(2, 64)) = 16
+
+        [Header(Height Compositing)]
+        [Toggle(_HEIGHT_COMPOSITE)] _HeightComposite ("Height Occlusion Compositing", Float) = 0
+        _BaseHeight ("Base Layer Height", Range(0, 1)) = 0.5
+        _HeightSoftness ("Layer Blend Softness", Range(0.02, 1)) = 0.15
 
         [Header(Emission)]
         [Toggle(_ENABLE_EMISSION)] _EnableEmission ("Enable Emission", Float) = 1
@@ -163,6 +175,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float4 _ColorC;
         float4 _WaxColor;
         float _PlasmaBlend;
+        float _PlasmaAlpha;
 
         float _EmissionStrength;
         float _EmissionPulseSpeed;
@@ -181,8 +194,13 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float _ALMinSpeed;
         float _ALMaxSpeed;
         float _TriplanarSharpness;
-        float _DepthAmount;
-        float _DepthFalloff;
+        float _CrackShadow;
+        float _CrackShadowWidth;
+        float _CrackGlow;
+        float _BevelStrength;
+        float _BevelSharpness;
+        float _BaseHeight;
+        float _HeightSoftness;
 
         float _HueShiftSpeed;
         float _WaxHueShiftSpeed;
@@ -320,18 +338,16 @@ Shader "OTT Labs/Batik Plasma Swirl"
         }
 
         // Compute batik plasma for a single 2D plane.
-        // depthOffset is applied only to the plasma UVs so the plasma appears at a
-        // different perceived depth than the wax cracks in stereo VR.
         // antialiasFade is computed once from the 3D bakedPos in computeBatikTriplanar
         // and passed here so all three planes share the same fade value — avoids seams
         // at triplanar blend boundaries where per-plane fwidth values would diverge.
         void computeBatikPlane(float2 coord, float batikScale, float plasmaScale,
             float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
-            float2 depthOffset, float antialiasFade,
-            out float plasmaVal, out float waxMask, out float2 crackGrad)
+            float antialiasFade,
+            out float plasmaVal, out float waxMask, out float edgeBand, out float2 crackGrad)
         {
             float2 uv_b = coord * batikScale;
-            float2 uv_p = coord * plasmaScale + depthOffset;
+            float2 uv_p = coord * plasmaScale;
 
             // Slow unidirectional scroll through FBM space — warp field evolves
             // organically but the traversal never reverses, so no backwards rotation.
@@ -383,6 +399,10 @@ Shader "OTT Labs/Batik Plasma Swirl"
             float fw = fwidth(cracks);
             float edgeHalfWidth = max(fw, _WaxEdge / _WaxEdgeSharpness);
             waxMask = (1.0 - smoothstep(_WaxEdge - edgeHalfWidth, _WaxEdge + edgeHalfWidth, cracks)) * antialiasFade;
+
+            // 0 at the wax edge -> 1 past the shadow band. Drives the wax-overhang
+            // contact shadow and the under-glow seam in the fragment stage.
+            edgeBand = smoothstep(_WaxEdge, _WaxEdge + _CrackShadowWidth, cracks);
         }
 
         // Run all three triplanar planes and blend. Also outputs the crack-derived bumped
@@ -391,9 +411,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         void computeBatikTriplanar(
             float3 bakedPos, float3 bakedNormal,
             float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
-            float2 depthOffXY, float2 depthOffYZ, float2 depthOffXZ,
             float3 triBlend,
-            out float plasmaVal, out float waxMask, out float3 bumpedNormal)
+            out float plasmaVal, out float waxMask, out float edgeBand, out float3 bumpedNormal)
         {
             // Compute antialiasFade once from 3D bakedPos so all three planes share
             // the same value. Per-plane fwidth diverges at blend seams; 3D fwidth doesn't.
@@ -401,13 +420,15 @@ Shader "OTT Labs/Batik Plasma Swirl"
             float antialiasFade = 1.0 - smoothstep(0.05, 0.25, pixelFootprint);
 
             float plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
+            float ebXY, ebYZ, ebXZ;
             float2 cgXY, cgYZ, cgXZ;
-            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffXY, antialiasFade, plasmaXY, waxXY, cgXY);
-            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffYZ, antialiasFade, plasmaYZ, waxYZ, cgYZ);
-            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, depthOffXZ, antialiasFade, plasmaXZ, waxXZ, cgXZ);
+            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaXY, waxXY, ebXY, cgXY);
+            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaYZ, waxYZ, ebYZ, cgYZ);
+            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaXZ, waxXZ, ebXZ, cgXZ);
 
             plasmaVal = plasmaXY * triBlend.z + plasmaYZ * triBlend.x + plasmaXZ * triBlend.y;
             waxMask   = waxXY   * triBlend.z + waxYZ   * triBlend.x + waxXZ   * triBlend.y;
+            edgeBand  = ebXY    * triBlend.z + ebYZ    * triBlend.x + ebXZ    * triBlend.y;
 
             // Crack normals: reconstruct object-space normal from per-plane voronoi
             // gradients (computed via finite differences). Each plane maps its 2D gradient
@@ -537,6 +558,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
             #pragma shader_feature_local _ANIMMODE_AUTO _ANIMMODE_AUDIOLINK
             #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
+            #pragma shader_feature_local _HEIGHT_COMPOSITE
             #pragma shader_feature_local _ENABLE_EMISSION
             #pragma shader_feature_local _ENABLE_HUE_SHIFT
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
@@ -676,34 +698,21 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     audioSwirlSpin = fmod(chronoTime * (_ALSwirlReact * 0.15), 6.2831853);
                 }
 
-                // ---- Depth parallax (stereo depth in VR) ----
-                float2 depthOffXY = 0, depthOffYZ = 0, depthOffXZ = 0;
-                [branch]
-                if (_DepthAmount > 0)
-                {
-                    #if defined(USING_STEREO_MATRICES)
-                        float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
-                    #else
-                        float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
-                    #endif
-                    float camDist    = length(toCamera);
-                    float3 viewDir   = toCamera / max(camDist, 0.0001);
-                    float distScale  = _DepthFalloff / max(camDist, _DepthFalloff);
-                    float3 camRight  = normalize(UNITY_MATRIX_V[0].xyz);
-                    float3 viewHoriz = camRight * (dot(viewDir, camRight) * distScale) * _DepthAmount;
-                    depthOffXY = viewHoriz.xy;
-                    depthOffYZ = viewHoriz.yz;
-                    depthOffXZ = viewHoriz.xz;
-                }
+                // ---- View vector (per eye in VR; used by the wax bevel glint) ----
+                #if defined(USING_STEREO_MATRICES)
+                    float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
+                #else
+                    float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
+                #endif
+                float3 viewDir = toCamera / max(length(toCamera), 0.0001);
 
                 // ---- Triplanar batik plasma (baked rest-pose UVs, stable on skinned meshes) ----
                 float3 bNorm = triplanarWeights(i.bakedNormal);
 
-                float plasmaVal, waxMask;
+                float plasmaVal, waxMask, edgeBand;
                 float3 bumpedNormal;
                 computeBatikTriplanar(i.bakedPos, i.bakedNormal, flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult,
-                    depthOffXY, depthOffYZ, depthOffXZ, bNorm,
-                    plasmaVal, waxMask, bumpedNormal);
+                    bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
 
                 // Strength lerps between the geometric normal and the fully bumped result.
                 #ifdef _ENABLE_CRACK_NORMALS
@@ -721,21 +730,54 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     plasmaColor = hueShift(plasmaColor, frac(_Time.y * _HueShiftSpeed * 0.1));
                 #endif
 
-                float3 waxColor    = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
-                float3 batikColor  = lerp(plasmaColor, waxColor, waxMask);
-                float3 finalColor  = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+                // Contact shadow: the raised wax web shades the plasma in a soft
+                // band just outside each crack — the strongest single cue that the
+                // wax layer sits above the plasma.
+                plasmaColor *= lerp(1.0 - _CrackShadow, 1.0, edgeBand);
 
-                // ---- Convection ----
+                float3 waxColor = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
+
+                // Plasma layer opacity: fades the plasma toward the base texture
+                // without touching the wax web or the overall effect blend.
+                float3 plasmaLayer = lerp(baseTex.rgb, plasmaColor, _PlasmaAlpha);
+
+                // ---- Convection (evaluated before compositing) ----
+                float  convGranule = 0.0, convSpot = 0.0;
+                float3 convColor   = float3(0, 0, 0);
                 #ifdef _ENABLE_CONVECTION
-                {
-                    float convGranule, convSpot;
                     computeConvectionTriplanar(i.bakedPos, bNorm, flowTime, convGranule, convSpot);
-                    float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
+                    convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
                     // Sunspots drift through hue on a wall clock, independent of audio.
-                    float3 spotColor = hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1));
-                    convColor = lerp(convColor, spotColor, convSpot);
-                    finalColor = lerp(finalColor, convColor, _ConvectionBlend * mask);
-                }
+                    convColor = lerp(convColor, hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1)), convSpot);
+                #endif
+
+                #ifdef _HEIGHT_COMPOSITE
+                    // Height-occlusion compositing: base / plasma / convection claim
+                    // the pixel by height (softmax painter's algorithm) instead of
+                    // blending uniformly — plasma crests poke through, granule tops
+                    // rise out of the valleys. The blend sliders act as height gains;
+                    // the wax web always composites on top.
+                    float k       = 1.0 / _HeightSoftness;
+                    float wBase   = exp2(_BaseHeight * k);
+                    float wPlasma = exp2(plasmaVal * _PlasmaBlend * k);
+                    #ifdef _ENABLE_CONVECTION
+                        float wConv = exp2(convGranule * _ConvectionBlend * k);
+                    #else
+                        float wConv = 0.0;
+                    #endif
+                    float wSum = wBase + wPlasma + wConv;
+                    float3 composite = (baseTex.rgb * wBase + plasmaLayer * wPlasma + convColor * wConv) / wSum;
+                    composite = lerp(composite, waxColor, waxMask);
+                    float3 finalColor  = lerp(baseTex.rgb, composite, mask);
+                    // Plasma emission below only where the plasma layer wins the pixel.
+                    float plasmaWeight = wPlasma / wSum;
+                #else
+                    float3 batikColor  = lerp(plasmaLayer, waxColor, waxMask);
+                    float3 finalColor  = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+                    #ifdef _ENABLE_CONVECTION
+                        finalColor = lerp(finalColor, convColor, _ConvectionBlend * mask);
+                    #endif
+                    float plasmaWeight = 1.0;
                 #endif
 
                 // ---- Lighting ----
@@ -753,6 +795,20 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 float3 ambient  = max(0, ShadeSH9(float4(worldNormal, 1.0)));
                 finalColor *= (lighting + ambient);
 
+                // ---- Wax bevel glint ----
+                #ifdef _ENABLE_CRACK_NORMALS
+                {
+                    // waxMask*(1-waxMask) peaks exactly on the edge transition, so
+                    // the existing mask doubles as the bevel band — no extra field
+                    // evaluation. Blinn highlight on the crack-bumped normal makes
+                    // the wax rim catch the light like rounded raised wax.
+                    float3 halfDir = normalize(effectiveLightDir + viewDir);
+                    float  glint   = pow(max(0.0, dot(worldNormal, halfDir)), _BevelSharpness);
+                    float  rim     = saturate(waxMask * (1.0 - waxMask) * 4.0);
+                    finalColor += (_LightColor0.rgb * shadow + ambient) * glint * rim * _BevelStrength * mask;
+                }
+                #endif
+
                 // ---- Emission ----
                 #ifdef _ENABLE_EMISSION
                 {
@@ -762,12 +818,18 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float sinVal = sin(_Time.y * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5;
                     float pulse  = lerp(1.0, sinVal, _EmissionPulseAmount);
 
-                    float emissionMask = (1.0 - waxMask) * mask;
+                    float emissionMask = (1.0 - waxMask) * mask * plasmaWeight * _PlasmaAlpha;
                     float3 emission    = plasmaColor * _EmissionStrength * pulse * emissionMask;
                     emission          += waxColor * _EmissionStrength * pulse * waxMask * mask;
 
                     if (_AnimMode > 0.5)
                         emission += plasmaColor * audioEmissionBoost * emissionMask;
+
+                    // Under-glow: plasma light spilling out at the wax seams — the
+                    // inverse of the contact-shadow band. Rides the (soft-knee
+                    // limited) audio boost, so bass flares the seams.
+                    emission += plasmaColor * _CrackGlow * (1.0 - edgeBand) * (1.0 - waxMask) * mask
+                              * _PlasmaAlpha * (1.0 + audioEmissionBoost);
 
                     finalColor += emission;
                 }
@@ -845,6 +907,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma target 5.0
 
             #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
+            #pragma shader_feature_local _HEIGHT_COMPOSITE
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
             #pragma shader_feature_local _ENABLE_CONVECTION
             #pragma shader_feature_local _MASK_TRIPLANAR
@@ -901,11 +964,10 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
                 float3 bNorm = triplanarWeights(i.bakedNormal);
 
-                float plasmaVal, waxMask;
+                float plasmaVal, waxMask, edgeBand;
                 float3 bumpedNormal;
                 computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, animTime, 0.0, 0.0, 0.0,
-                    (float2)0, (float2)0, (float2)0, bNorm,
-                    plasmaVal, waxMask, bumpedNormal);
+                    bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
 
                 #ifdef _ENABLE_CRACK_NORMALS
                     worldNormal = normalize(lerp(worldNormal, bumpedNormal, saturate(_CrackNormalStrength)));
@@ -913,18 +975,40 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
                 float3 plasmaColor  = lerp(_ColorA.rgb, _ColorB.rgb, saturate(plasmaVal * 2.0));
                 plasmaColor         = lerp(plasmaColor, _ColorC.rgb, saturate(plasmaVal * 2.0 - 1.0));
+                // Contact shadow — keeps the add-pass shading consistent with base.
+                plasmaColor        *= lerp(1.0 - _CrackShadow, 1.0, edgeBand);
                 float3 waxColor     = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
-                float3 batikColor   = lerp(plasmaColor, waxColor, waxMask);
-                float3 surfaceColor = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+                // Plasma layer opacity (matches base pass).
+                float3 plasmaLayer  = lerp(baseTex.rgb, plasmaColor, _PlasmaAlpha);
 
+                float  convGranule = 0.0, convSpot = 0.0;
+                float3 convColor   = float3(0, 0, 0);
                 #ifdef _ENABLE_CONVECTION
-                {
-                    float convGranule, convSpot;
                     computeConvectionTriplanar(i.bakedPos, bNorm, animTime, convGranule, convSpot);
-                    float3 convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
+                    convColor = lerp(_ConvectionCoolColor.rgb, _ConvectionHotColor.rgb, convGranule);
                     convColor = lerp(convColor, hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1)), convSpot);
-                    surfaceColor = lerp(surfaceColor, convColor, _ConvectionBlend * mask);
-                }
+                #endif
+
+                #ifdef _HEIGHT_COMPOSITE
+                    // Mirror of the base pass height compositing (see there).
+                    float k       = 1.0 / _HeightSoftness;
+                    float wBase   = exp2(_BaseHeight * k);
+                    float wPlasma = exp2(plasmaVal * _PlasmaBlend * k);
+                    #ifdef _ENABLE_CONVECTION
+                        float wConv = exp2(convGranule * _ConvectionBlend * k);
+                    #else
+                        float wConv = 0.0;
+                    #endif
+                    float wSum = wBase + wPlasma + wConv;
+                    float3 composite = (baseTex.rgb * wBase + plasmaLayer * wPlasma + convColor * wConv) / wSum;
+                    composite = lerp(composite, waxColor, waxMask);
+                    float3 surfaceColor = lerp(baseTex.rgb, composite, mask);
+                #else
+                    float3 batikColor   = lerp(plasmaLayer, waxColor, waxMask);
+                    float3 surfaceColor = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
+                    #ifdef _ENABLE_CONVECTION
+                        surfaceColor = lerp(surfaceColor, convColor, _ConvectionBlend * mask);
+                    #endif
                 #endif
 
                 float3 lightDir;

@@ -7,8 +7,10 @@
 //    - single-octave gradient noise instead of 3-octave FBM
 //    - one plasma layer instead of two
 //    - ForwardBase + ShadowCaster only (no ForwardAdd point/spot pass)
-//    - no convection overlay, depth parallax, triplanar masking, wax hue
-//      shift, or dark-world light-direction fallback
+//    - no convection overlay, wax bevel glint, height compositing,
+//      triplanar masking, wax hue shift, or dark-world light-direction
+//      fallback (the contact-shadow + under-glow layer depth cues ARE
+//      included, matching PC)
 //    - half precision in the color domain, float in the spatial/time domain
 //    - runtime uniform branches instead of keyword variants
 //    - animation time wrapped (fmod 1000) so trig/hash arguments stay
@@ -70,6 +72,12 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _ColorC ("Plasma Color C", Color) = (0.1, 0.8, 0.4, 1)
         _WaxColor ("Wax Crack Color", Color) = (0.02, 0.02, 0.02, 1)
         _PlasmaBlend ("Plasma vs Base Blend", Range(0, 1)) = 0.7
+        _PlasmaAlpha ("Plasma Opacity", Range(0, 1)) = 1.0
+
+        [Header(Layer Depth Cues)]
+        _CrackShadow ("Crack Contact Shadow", Range(0, 1)) = 0.4
+        _CrackShadowWidth ("Contact Shadow Width", Range(0.01, 0.5)) = 0.12
+        _CrackGlow ("Crack Under Glow", Range(0, 3)) = 0.5
 
         [Header(Emission)]
         [Toggle] _EnableEmission ("Enable Emission", Float) = 1
@@ -166,6 +174,11 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
             half4 _ColorC;
             half4 _WaxColor;
             half  _PlasmaBlend;
+            half  _PlasmaAlpha;
+
+            half  _CrackShadow;
+            half  _CrackShadowWidth;
+            half  _CrackGlow;
 
             half  _EnableEmission;
             half  _EmissionStrength;
@@ -261,7 +274,7 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
             // Single-octave batik plane (3x cheaper than the 3-octave FBM on PC)
             void computeBatikPlane(float2 coord, float animTime, float crackTime, float swirlSpin, half audioDistortMult,
                 half audioCrackMult, float antialiasFade, half crackNormalsOn,
-                out half plasmaVal, out half waxMask, out float2 crackGrad)
+                out half plasmaVal, out half waxMask, out half edgeBand, out float2 crackGrad)
             {
                 float2 uv_b = coord * _BatikScale;
                 float2 uv_p = coord * _PlasmaScale;
@@ -319,6 +332,10 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 // from degenerating where fwidth is 0.
                 float fw = max(fwidth(cracks), max(_WaxEdge * 0.1, 1e-4));
                 waxMask = (1.0 - smoothstep(_WaxEdge - fw, _WaxEdge + fw, cracks)) * antialiasFade;
+
+                // 0 at the wax edge -> 1 past the shadow band; drives the contact
+                // shadow and the under-glow seam (matches PC).
+                edgeBand = smoothstep(_WaxEdge, _WaxEdge + _CrackShadowWidth, cracks);
             }
 
             v2f vert(appdata v)
@@ -440,13 +457,15 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 float antialiasFade = 1.0 - smoothstep(0.05, 0.25, pixelFootprint);
 
                 half plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
+                half ebXY, ebYZ, ebXZ;
                 float2 cgXY, cgYZ, cgXZ;
-                computeBatikPlane(i.bakedPos.xy,                      flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXY, waxXY, cgXY);
-                computeBatikPlane(i.bakedPos.yz + float2(17.3, 31.7), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaYZ, waxYZ, cgYZ);
-                computeBatikPlane(i.bakedPos.xz + float2(59.1, 23.4), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXZ, waxXZ, cgXZ);
+                computeBatikPlane(i.bakedPos.xy,                      flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXY, waxXY, ebXY, cgXY);
+                computeBatikPlane(i.bakedPos.yz + float2(17.3, 31.7), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaYZ, waxYZ, ebYZ, cgYZ);
+                computeBatikPlane(i.bakedPos.xz + float2(59.1, 23.4), flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult, antialiasFade, _EnableCrackNormals, plasmaXZ, waxXZ, ebXZ, cgXZ);
 
                 half plasmaVal = plasmaXY * bNorm.z + plasmaYZ * bNorm.x + plasmaXZ * bNorm.y;
                 half waxMask   = waxXY    * bNorm.z + waxYZ    * bNorm.x + waxXZ    * bNorm.y;
+                half edgeBand  = ebXY     * bNorm.z + ebYZ     * bNorm.x + ebXZ     * bNorm.y;
 
                 // Crack normals
                 [branch]
@@ -472,7 +491,14 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 if (_EnableHueShift > 0.5)
                     plasmaColor = (half3)hueShift((float3)plasmaColor, frac(_Time.y * (float)_HueShiftSpeed * 0.1));
 
-                half3 batikColor = lerp(plasmaColor, _WaxColor.rgb, waxMask);
+                // Contact shadow: the raised wax web shades the plasma just outside
+                // each crack (matches PC).
+                plasmaColor *= lerp((half)(1.0 - _CrackShadow), (half)1.0, edgeBand);
+
+                // Plasma layer opacity: fades the plasma toward the base texture
+                // without touching the wax web or the overall effect blend.
+                half3 plasmaLayer = lerp(baseTex.rgb, plasmaColor, _PlasmaAlpha);
+                half3 batikColor = lerp(plasmaLayer, _WaxColor.rgb, waxMask);
                 half3 finalColor = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
 
                 // Lighting
@@ -492,11 +518,16 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                     // precedence bug fixed on PC).
                     half sinVal = (half)(sin(fmod(_Time.y, 1000.0) * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5);
                     half pulse  = lerp((half)1.0, sinVal, _EmissionPulseAmount);
-                    half emissionMask = (1.0 - waxMask) * mask;
+                    half emissionMask = (1.0 - waxMask) * mask * _PlasmaAlpha;
                     emission  = plasmaColor * _EmissionStrength * pulse * emissionMask;
                     emission += _WaxColor.rgb * _EmissionStrength * pulse * waxMask * mask;
                     if (audioActive)
                         emission += plasmaColor * audioEmissionBoost * emissionMask;
+
+                    // Under-glow: plasma light spilling at the wax seams; bass flares
+                    // it via the soft-knee-limited boost (matches PC).
+                    emission += plasmaColor * _CrackGlow * (1.0 - edgeBand) * (1.0 - waxMask) * mask
+                              * _PlasmaAlpha * (1.0 + audioEmissionBoost);
                 }
 
                 finalColor += emission;
