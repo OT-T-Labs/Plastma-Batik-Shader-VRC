@@ -81,7 +81,9 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
 
         [Header(Emission)]
         [Toggle] _EnableEmission ("Enable Emission", Float) = 1
-        _EmissionStrength ("Emission Strength", Range(0, 5)) = 1.0
+        _EmissionStrength ("Emission Strength (Master)", Range(0, 5)) = 1.0
+        _PlasmaEmission ("Plasma Layer Emission", Range(0, 5)) = 1.0
+        _WaxEmission ("Wax Crack Emission", Range(0, 5)) = 1.0
         _EmissionPulseSpeed ("Emission Pulse Speed", Range(0, 5)) = 0.5
         _EmissionPulseAmount ("Emission Pulse Amount", Range(0, 1)) = 0.3
 
@@ -182,6 +184,8 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
 
             half  _EnableEmission;
             half  _EmissionStrength;
+            half  _PlasmaEmission;
+            half  _WaxEmission;
             half  _EmissionPulseSpeed;
             half  _EmissionPulseAmount;
 
@@ -518,16 +522,19 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                     // precedence bug fixed on PC).
                     half sinVal = (half)(sin(fmod(_Time.y, 1000.0) * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5);
                     half pulse  = lerp((half)1.0, sinVal, _EmissionPulseAmount);
-                    half emissionMask = (1.0 - waxMask) * mask * _PlasmaAlpha;
-                    emission  = plasmaColor * _EmissionStrength * pulse * emissionMask;
-                    emission += _WaxColor.rgb * _EmissionStrength * pulse * waxMask * mask;
+                    // Emission is deliberately independent of _PlasmaAlpha — that
+                    // slider fades the plasma ALBEDO only; glow is authored per layer
+                    // via _PlasmaEmission/_WaxEmission times the master (matches PC).
+                    half emissionMask = (1.0 - waxMask) * mask;
+                    emission  = plasmaColor * _EmissionStrength * _PlasmaEmission * pulse * emissionMask;
+                    emission += _WaxColor.rgb * _EmissionStrength * _WaxEmission * pulse * waxMask * mask;
                     if (audioActive)
-                        emission += plasmaColor * audioEmissionBoost * emissionMask;
+                        emission += plasmaColor * audioEmissionBoost * _PlasmaEmission * emissionMask;
 
                     // Under-glow: plasma light spilling at the wax seams; bass flares
                     // it via the soft-knee-limited boost (matches PC).
                     emission += plasmaColor * _CrackGlow * (1.0 - edgeBand) * (1.0 - waxMask) * mask
-                              * _PlasmaAlpha * (1.0 + audioEmissionBoost);
+                              * (1.0 + audioEmissionBoost);
                 }
 
                 finalColor += emission;

@@ -18,7 +18,8 @@
 //    - Layer depth cues: wax contact shadow + under-glow seams, bevel
 //      glint, and optional height-occlusion compositing (layers interlock
 //      by procedural height).
-//    - Emission with pulse, hue shift, crack-derived normal bumping,
+//    - Emission with per-layer strengths (plasma / wax / convection under a
+//      master slider), pulse, hue shift, crack-derived normal bumping,
 //      solar-convection overlay, and effect masking (UV or world-space
 //      triplanar).
 //
@@ -97,7 +98,10 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
         [Header(Emission)]
         [Toggle(_ENABLE_EMISSION)] _EnableEmission ("Enable Emission", Float) = 1
-        _EmissionStrength ("Emission Strength", Range(0, 5)) = 1.0
+        _EmissionStrength ("Emission Strength (Master)", Range(0, 5)) = 1.0
+        _PlasmaEmission ("Plasma Layer Emission", Range(0, 5)) = 1.0
+        _WaxEmission ("Wax Crack Emission", Range(0, 5)) = 1.0
+        _ConvectionEmission ("Convection Emission", Range(0, 5)) = 0.0
         _EmissionPulseSpeed ("Emission Pulse Speed", Range(0, 5)) = 0.5
         _EmissionPulseAmount ("Emission Pulse Amount", Range(0, 1)) = 0.3
 
@@ -178,6 +182,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float _PlasmaAlpha;
 
         float _EmissionStrength;
+        float _PlasmaEmission;
+        float _WaxEmission;
+        float _ConvectionEmission;
         float _EmissionPulseSpeed;
         float _EmissionPulseAmount;
 
@@ -769,8 +776,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float3 composite = (baseTex.rgb * wBase + plasmaLayer * wPlasma + convColor * wConv) / wSum;
                     composite = lerp(composite, waxColor, waxMask);
                     float3 finalColor  = lerp(baseTex.rgb, composite, mask);
-                    // Plasma emission below only where the plasma layer wins the pixel.
+                    // Per-layer emission below only where that layer wins the pixel.
                     float plasmaWeight = wPlasma / wSum;
+                    float convWeight   = wConv / wSum;
                 #else
                     float3 batikColor  = lerp(plasmaLayer, waxColor, waxMask);
                     float3 finalColor  = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
@@ -778,6 +786,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                         finalColor = lerp(finalColor, convColor, _ConvectionBlend * mask);
                     #endif
                     float plasmaWeight = 1.0;
+                    float convWeight   = _ConvectionBlend;
                 #endif
 
                 // ---- Lighting ----
@@ -818,18 +827,27 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float sinVal = sin(_Time.y * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5;
                     float pulse  = lerp(1.0, sinVal, _EmissionPulseAmount);
 
-                    float emissionMask = (1.0 - waxMask) * mask * plasmaWeight * _PlasmaAlpha;
-                    float3 emission    = plasmaColor * _EmissionStrength * pulse * emissionMask;
-                    emission          += waxColor * _EmissionStrength * pulse * waxMask * mask;
+                    // Emission is deliberately independent of _PlasmaAlpha — that
+                    // slider fades the plasma ALBEDO toward the base texture; glow is
+                    // authored per layer via the _*Emission sliders (scaled by the
+                    // _EmissionStrength master). Tying glow to albedo opacity silently
+                    // killed the plasma emission on low-alpha materials.
+                    float emissionMask = (1.0 - waxMask) * mask * plasmaWeight;
+                    float3 emission    = plasmaColor * _EmissionStrength * _PlasmaEmission * pulse * emissionMask;
+                    emission          += waxColor * _EmissionStrength * _WaxEmission * pulse * waxMask * mask;
+                    #ifdef _ENABLE_CONVECTION
+                        emission      += convColor * _EmissionStrength * _ConvectionEmission * pulse
+                                       * convWeight * (1.0 - waxMask) * mask;
+                    #endif
 
                     if (_AnimMode > 0.5)
-                        emission += plasmaColor * audioEmissionBoost * emissionMask;
+                        emission += plasmaColor * audioEmissionBoost * _PlasmaEmission * emissionMask;
 
                     // Under-glow: plasma light spilling out at the wax seams — the
                     // inverse of the contact-shadow band. Rides the (soft-knee
                     // limited) audio boost, so bass flares the seams.
                     emission += plasmaColor * _CrackGlow * (1.0 - edgeBand) * (1.0 - waxMask) * mask
-                              * _PlasmaAlpha * (1.0 + audioEmissionBoost);
+                              * (1.0 + audioEmissionBoost);
 
                     finalColor += emission;
                 }
