@@ -47,18 +47,14 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
 {
     Properties
     {
-        [Header(Base)]
         _MainTex ("Base Color Texture", 2D) = "white" {}
         _Color ("Base Tint", Color) = (1, 1, 1, 1)
 
-        [Header(Effect Mask)]
         _MaskTex ("Effect Mask (R channel)", 2D) = "white" {}
         [Toggle] _InvertMask ("Invert Mask", Float) = 0
 
-        [Header(Triplanar Settings)]
         _TriplanarSharpness ("Triplanar Blend Sharpness", Range(0.5, 20)) = 2.0
 
-        [Header(Batik Plasma Settings)]
         _BatikScale ("Batik Pattern Scale", Range(0.5, 20)) = 4.0
         _PlasmaScale ("Plasma Swirl Scale", Range(0.5, 20)) = 3.0
         _SwirlIntensity ("Swirl Intensity", Range(0, 5)) = 1.5
@@ -66,7 +62,6 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _Distortion ("Distortion Amount", Range(0, 3)) = 1.0
         _WaxEdge ("Wax Crack Edge Width", Range(0, 0.5)) = 0.15
 
-        [Header(Colors)]
         _ColorA ("Plasma Color A", Color) = (0.1, 0.3, 0.8, 1)
         _ColorB ("Plasma Color B", Color) = (0.8, 0.1, 0.5, 1)
         _ColorC ("Plasma Color C", Color) = (0.1, 0.8, 0.4, 1)
@@ -74,12 +69,10 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _PlasmaBlend ("Plasma vs Base Blend", Range(0, 1)) = 0.7
         _PlasmaAlpha ("Plasma Opacity", Range(0, 1)) = 1.0
 
-        [Header(Layer Depth Cues)]
         _CrackShadow ("Crack Contact Shadow", Range(0, 1)) = 0.4
         _CrackShadowWidth ("Contact Shadow Width", Range(0.01, 0.5)) = 0.12
         _CrackGlow ("Crack Under Glow", Range(0, 3)) = 0.5
 
-        [Header(Emission)]
         [Toggle] _EnableEmission ("Enable Emission", Float) = 1
         _EmissionStrength ("Emission Strength (Master)", Range(0, 5)) = 1.0
         _PlasmaEmission ("Plasma Layer Emission", Range(0, 5)) = 1.0
@@ -87,10 +80,8 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _EmissionPulseSpeed ("Emission Pulse Speed", Range(0, 5)) = 0.5
         _EmissionPulseAmount ("Emission Pulse Amount", Range(0, 1)) = 0.3
 
-        [Header(Animation Mode)]
         [KeywordEnum(Auto, AudioLink)] _AnimMode ("Animation Mode", Float) = 0
 
-        [Header(AudioLink Settings)]
         _ALBassReact ("Bass Reactivity", Range(0, 2)) = 1.0
         _ALLowMidReact ("Low Mid Reactivity", Range(0, 2)) = 0.5
         _ALHighMidReact ("High Mid Reactivity", Range(0, 2)) = 0.3
@@ -104,11 +95,9 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
         _ALMinSpeed ("Min Base Speed", Range(0, 5)) = 0.2
         _ALMaxSpeed ("Max Speed", Range(0, 5)) = 2.0
 
-        [Header(Hue Shift)]
         [Toggle] _EnableHueShift ("Enable Hue Shift", Float) = 0
         _HueShiftSpeed ("Hue Shift Speed", Range(0, 2)) = 0.2
 
-        [Header(Crack Normals)]
         [Toggle] _EnableCrackNormals ("Enable Crack Normals", Float) = 0
         _CrackNormalStrength ("Crack Normal Strength", Range(0, 2)) = 0.5
     }
@@ -590,4 +579,5 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
     }
 
     FallBack "Diffuse"
+    CustomEditor "OTTLabs.BatikPlasmaShaderGUI"
 }

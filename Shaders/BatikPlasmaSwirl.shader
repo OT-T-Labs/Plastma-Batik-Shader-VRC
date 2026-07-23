@@ -57,19 +57,15 @@ Shader "OTT Labs/Batik Plasma Swirl"
 {
     Properties
     {
-        [Header(Base)]
         _MainTex ("Base Color Texture", 2D) = "white" {}
         _Color ("Base Tint", Color) = (1, 1, 1, 1)
 
-        [Header(Effect Mask)]
         _MaskTex ("Effect Mask (R channel)", 2D) = "white" {}
         [Toggle] _InvertMask ("Invert Mask", Float) = 0
         [Toggle(_MASK_TRIPLANAR)] _MaskTriplanar ("Mask Uses Triplanar (world space)", Float) = 0
 
-        [Header(Triplanar Settings)]
         _TriplanarSharpness ("Triplanar Blend Sharpness", Range(0.5, 20)) = 2.0
 
-        [Header(Batik Plasma Settings)]
         [KeywordEnum(Classic, Marble)] _PlasmaStyle ("Plasma Style", Float) = 0
         _BatikScale ("Batik Pattern Scale", Range(0.5, 20)) = 4.0
         _PlasmaScale ("Plasma Swirl Scale", Range(0.5, 20)) = 3.0
@@ -79,7 +75,6 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _WaxEdge ("Wax Crack Edge Width", Range(0, 0.5)) = 0.15
         _WaxEdgeSharpness ("Wax Crack Sharpness", Range(1, 50)) = 10.0
 
-        [Header(Colors)]
         _ColorA ("Plasma Color A", Color) = (0.1, 0.3, 0.8, 1)
         _ColorB ("Plasma Color B", Color) = (0.8, 0.1, 0.5, 1)
         _ColorC ("Plasma Color C", Color) = (0.1, 0.8, 0.4, 1)
@@ -87,19 +82,21 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _PlasmaBlend ("Plasma vs Base Blend", Range(0, 1)) = 0.7
         _PlasmaAlpha ("Plasma Opacity", Range(0, 1)) = 1.0
 
-        [Header(Layer Depth Cues)]
+        [Toggle(_ENABLE_IRIDESCENCE)] _EnableIridescence ("Enable Wax Iridescence", Float) = 0
+        _IridescenceStrength ("Iridescence Strength", Range(0, 1)) = 0.5
+        _IridescenceShift ("Hue Sweep Amount", Range(0, 2)) = 1.0
+        _IridescencePower ("Fresnel Power", Range(0.5, 8)) = 3.0
+
         _CrackShadow ("Crack Contact Shadow", Range(0, 1)) = 0.4
         _CrackShadowWidth ("Contact Shadow Width", Range(0.01, 0.5)) = 0.12
         _CrackGlow ("Crack Under Glow", Range(0, 3)) = 0.5
         _BevelStrength ("Wax Bevel Glint", Range(0, 2)) = 0.5
         _BevelSharpness ("Wax Bevel Sharpness", Range(2, 64)) = 16
 
-        [Header(Height Compositing)]
         [Toggle(_HEIGHT_COMPOSITE)] _HeightComposite ("Height Occlusion Compositing", Float) = 0
         _BaseHeight ("Base Layer Height", Range(0, 1)) = 0.5
         _HeightSoftness ("Layer Blend Softness", Range(0.02, 1)) = 0.15
 
-        [Header(Surface PBR)]
         [Toggle(_ENABLE_PBR)] _EnablePBR ("Enable Metallic Smoothness", Float) = 0
         _BaseMetallic ("Base Metallic", Range(0, 1)) = 0.0
         _BaseSmoothness ("Base Smoothness", Range(0, 1)) = 0.3
@@ -112,7 +109,6 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _ConvectionSmoothness ("Convection Smoothness", Range(0, 1)) = 0.45
         _ALGlossReact ("AudioLink Gloss Reactivity", Range(0, 1)) = 0.0
 
-        [Header(Emission)]
         [Toggle(_ENABLE_EMISSION)] _EnableEmission ("Enable Emission", Float) = 1
         _EmissionStrength ("Emission Strength (Master)", Range(0, 5)) = 1.0
         _PlasmaEmission ("Plasma Layer Emission", Range(0, 5)) = 1.0
@@ -121,10 +117,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _EmissionPulseSpeed ("Emission Pulse Speed", Range(0, 5)) = 0.5
         _EmissionPulseAmount ("Emission Pulse Amount", Range(0, 1)) = 0.3
 
-        [Header(Animation Mode)]
         [KeywordEnum(Auto, AudioLink)] _AnimMode ("Animation Mode", Float) = 0
 
-        [Header(AudioLink Settings)]
         _ALBassReact ("Bass Reactivity", Range(0, 2)) = 1.0
         _ALLowMidReact ("Low Mid Reactivity", Range(0, 2)) = 0.5
         _ALHighMidReact ("High Mid Reactivity", Range(0, 2)) = 0.3
@@ -132,22 +126,20 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _ALColorBlend ("AudioLink Color Blend", Range(0, 1)) = 0.5
         _ALSwirlReact ("AudioLink Swirl Reactivity", Range(0, 3)) = 1.0
         _ALCrackReact ("Crack Bass Reactivity", Range(0, 2)) = 1.0
+        _ALCrackWiden ("Crack Widen On Bass", Range(0, 3)) = 0.0
         _ALFlowReact ("Pattern Flow Reactivity", Range(0, 2)) = 0.5
         _ALEmissionBoost ("AudioLink Emission Boost", Range(0, 5)) = 2.0
         _ALSmoothing ("AudioLink Smoothing", Range(0, 1)) = 0.5
         _ALMinSpeed ("Min Base Speed", Range(0, 5)) = 0.2
         _ALMaxSpeed ("Max Speed", Range(0, 5)) = 2.0
 
-        [Header(Hue Shift)]
         [Toggle(_ENABLE_HUE_SHIFT)] _EnableHueShift ("Enable Hue Shift", Float) = 0
         _HueShiftSpeed ("Hue Shift Speed", Range(0, 2)) = 0.2
         _WaxHueShiftSpeed ("Wax Crack Hue Shift Speed", Range(0, 2)) = 0.0
 
-        [Header(Crack Normals)]
         [Toggle(_ENABLE_CRACK_NORMALS)] _EnableCrackNormals ("Enable Crack Normals", Float) = 0
         _CrackNormalStrength ("Crack Normal Strength", Range(0, 2)) = 0.5
 
-        [Header(Convection)]
         [Toggle(_ENABLE_CONVECTION)] _EnableConvection ("Enable Convection", Float) = 0
         _ConvectionScale ("Cell Scale", Range(0.5, 10)) = 2.0
         _ConvectionSpeed ("Convection Speed", Range(0, 2)) = 0.3
@@ -224,6 +216,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float _ALColorBlend;
         float _ALSwirlReact;
         float _ALCrackReact;
+        float _ALCrackWiden;
         float _ALFlowReact;
         float _ALEmissionBoost;
         float _ALSmoothing;
@@ -241,6 +234,10 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float _HueShiftSpeed;
         float _WaxHueShiftSpeed;
         float _CrackNormalStrength;
+
+        float _IridescenceStrength;
+        float _IridescenceShift;
+        float _IridescencePower;
 
         float _ConvectionScale;
         float _ConvectionSpeed;
@@ -276,6 +273,18 @@ Shader "OTT Labs/Batik Plasma Swirl"
             float3 hsv = rgb2hsv(col);
             hsv.x = frac(hsv.x + shift);
             return hsv2rgb(hsv);
+        }
+
+        // Thin-film-style iridescence for the wax web: a fresnel-driven sweep
+        // through hue space, blended in with fresnel-weighted strength so the
+        // authored wax color survives face-on and the rainbow lives at grazing
+        // angles. A saturated ramp (not hueShift of the wax color) on purpose —
+        // the default wax is near-black/achromatic, where a hue shift is a no-op.
+        float3 applyIridescence(float3 waxColor, float3 normal, float3 viewDir)
+        {
+            float fres = pow(1.0 - saturate(dot(normal, viewDir)), _IridescencePower);
+            float3 sheen = hsv2rgb(float3(frac(fres * _IridescenceShift), 1.0, 1.0));
+            return lerp(waxColor, sheen, fres * _IridescenceStrength);
         }
 
         // --- Noise & pattern helpers ---
@@ -379,7 +388,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // at triplanar blend boundaries where per-plane fwidth values would diverge.
         void computeBatikPlane(float2 coord, float batikScale, float plasmaScale,
             float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
-            float antialiasFade,
+            float waxEdge, float antialiasFade,
             out float plasmaVal, out float waxMask, out float edgeBand, out float2 crackGrad)
         {
             float2 uv_b = coord * batikScale;
@@ -433,12 +442,12 @@ Shader "OTT Labs/Batik Plasma Swirl"
             // field's forward motion comes from crackTime above.
             crackGrad *= antialiasFade * (1.0 + audioCrackMult);
             float fw = fwidth(cracks);
-            float edgeHalfWidth = max(fw, _WaxEdge / _WaxEdgeSharpness);
-            waxMask = (1.0 - smoothstep(_WaxEdge - edgeHalfWidth, _WaxEdge + edgeHalfWidth, cracks)) * antialiasFade;
+            float edgeHalfWidth = max(fw, waxEdge / _WaxEdgeSharpness);
+            waxMask = (1.0 - smoothstep(waxEdge - edgeHalfWidth, waxEdge + edgeHalfWidth, cracks)) * antialiasFade;
 
             // 0 at the wax edge -> 1 past the shadow band. Drives the wax-overhang
             // contact shadow and the under-glow seam in the fragment stage.
-            edgeBand = smoothstep(_WaxEdge, _WaxEdge + _CrackShadowWidth, cracks);
+            edgeBand = smoothstep(waxEdge, waxEdge + _CrackShadowWidth, cracks);
         }
 
         // Run all three triplanar planes and blend. Also outputs the crack-derived bumped
@@ -447,7 +456,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         void computeBatikTriplanar(
             float3 bakedPos, float3 bakedNormal,
             float animTime, float crackTime, float swirlSpin, float audioDistortMult, float audioCrackMult,
-            float3 triBlend,
+            float waxEdge, float3 triBlend,
             out float plasmaVal, out float waxMask, out float edgeBand, out float3 bumpedNormal)
         {
             // Compute antialiasFade once from 3D bakedPos so all three planes share
@@ -458,9 +467,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
             float plasmaXY, waxXY, plasmaYZ, waxYZ, plasmaXZ, waxXZ;
             float ebXY, ebYZ, ebXZ;
             float2 cgXY, cgYZ, cgXZ;
-            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaXY, waxXY, ebXY, cgXY);
-            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaYZ, waxYZ, ebYZ, cgYZ);
-            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, antialiasFade, plasmaXZ, waxXZ, ebXZ, cgXZ);
+            computeBatikPlane(bakedPos.xy,                       _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, waxEdge, antialiasFade, plasmaXY, waxXY, ebXY, cgXY);
+            computeBatikPlane(bakedPos.yz + float2(17.3, 31.7), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, waxEdge, antialiasFade, plasmaYZ, waxYZ, ebYZ, cgYZ);
+            computeBatikPlane(bakedPos.xz + float2(59.1, 23.4), _BatikScale, _PlasmaScale, animTime, crackTime, swirlSpin, audioDistortMult, audioCrackMult, waxEdge, antialiasFade, plasmaXZ, waxXZ, ebXZ, cgXZ);
 
             plasmaVal = plasmaXY * triBlend.z + plasmaYZ * triBlend.x + plasmaXZ * triBlend.y;
             waxMask   = waxXY   * triBlend.z + waxYZ   * triBlend.x + waxXZ   * triBlend.y;
@@ -620,6 +629,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma shader_feature_local _ENABLE_HUE_SHIFT
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
             #pragma shader_feature_local _ENABLE_CONVECTION
+            #pragma shader_feature_local _ENABLE_IRIDESCENCE
             #pragma shader_feature_local _MASK_TRIPLANAR
 
             struct appdata
@@ -680,6 +690,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 float audioIntensity    = 0.0;
                 float4 audioColor       = float4(0, 0, 0, 0);
                 float audioEmissionBoost = 0.0;
+                float waxEdgeEff        = _WaxEdge;
 
                 [branch]
                 if (_AnimMode > 0.5 && AudioLinkIsAvailable())
@@ -724,6 +735,12 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     // normal emboss on hits. Capped at 1 to keep normals sane.
                     // (The motion component is crackTime, set below.)
                     audioCrackMult    = min(bass * _ALCrackReact, 1.0);
+                    // Beat-driven crack propagation: bass onsets widen the wax edge
+                    // so the crack web spiders open on hits and heals between them.
+                    // Deliberately an envelope (not a ratchet) — width is supposed
+                    // to breathe with the beat, unlike the motion clocks above.
+                    // Uses the smoothed band so _ALSmoothing damps the flutter.
+                    waxEdgeEff        = _WaxEdge * (1.0 + min(bass * _ALCrackWiden, 3.0));
                     // Soft knee on the band sum: on a broadband hit all four bands pin at 1.0
                     // in the same frame, so the raw sum reaches the total of the reactivity
                     // sliders (up to 8). x/(1+x) asymptotes at 1, capping the boost at
@@ -769,7 +786,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 float plasmaVal, waxMask, edgeBand;
                 float3 bumpedNormal;
                 computeBatikTriplanar(i.bakedPos, i.bakedNormal, flowTime, crackTime, audioSwirlSpin, audioDistortMult, audioCrackMult,
-                    bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
+                    waxEdgeEff, bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
 
                 // Strength lerps between the geometric normal and the fully bumped result.
                 #ifdef _ENABLE_CRACK_NORMALS
@@ -793,6 +810,11 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 plasmaColor *= lerp(1.0 - _CrackShadow, 1.0, edgeBand);
 
                 float3 waxColor = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
+                #ifdef _ENABLE_IRIDESCENCE
+                    // Uses the (possibly crack-bumped) normal, so the sheen follows
+                    // the wax relief. Also tints the wax emission below.
+                    waxColor = applyIridescence(waxColor, worldNormal, viewDir);
+                #endif
 
                 // Plasma layer opacity: fades the plasma toward the base texture
                 // without touching the wax web or the overall effect blend.
@@ -1025,6 +1047,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma shader_feature_local _ENABLE_PBR
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
             #pragma shader_feature_local _ENABLE_CONVECTION
+            #pragma shader_feature_local _ENABLE_IRIDESCENCE
             #pragma shader_feature_local _MASK_TRIPLANAR
 
             struct appdata_add
@@ -1077,12 +1100,20 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 // Auto animation time — no AudioLink in add pass (emission is base only).
                 float animTime = _Time.y * _SwirlSpeed;
 
+                // View vector (per eye in VR) — used by iridescence and the PBR path.
+                #if defined(USING_STEREO_MATRICES)
+                    float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
+                #else
+                    float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
+                #endif
+                float3 viewDir = toCamera / max(length(toCamera), 0.0001);
+
                 float3 bNorm = triplanarWeights(i.bakedNormal);
 
                 float plasmaVal, waxMask, edgeBand;
                 float3 bumpedNormal;
                 computeBatikTriplanar(i.bakedPos, i.bakedNormal, animTime, animTime, 0.0, 0.0, 0.0,
-                    bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
+                    _WaxEdge, bNorm, plasmaVal, waxMask, edgeBand, bumpedNormal);
 
                 #ifdef _ENABLE_CRACK_NORMALS
                     worldNormal = normalize(lerp(worldNormal, bumpedNormal, saturate(_CrackNormalStrength)));
@@ -1093,6 +1124,9 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 // Contact shadow — keeps the add-pass shading consistent with base.
                 plasmaColor        *= lerp(1.0 - _CrackShadow, 1.0, edgeBand);
                 float3 waxColor     = hueShift(_WaxColor.rgb, frac(_Time.y * _WaxHueShiftSpeed * 0.1));
+                #ifdef _ENABLE_IRIDESCENCE
+                    waxColor = applyIridescence(waxColor, worldNormal, viewDir);
+                #endif
                 // Plasma layer opacity (matches base pass).
                 float3 plasmaLayer  = lerp(baseTex.rgb, plasmaColor, _PlasmaAlpha);
 
@@ -1160,12 +1194,6 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 #ifdef _ENABLE_PBR
                     // Add-pass specular: same BRDF as base, no indirect terms
                     // (ambient and probe reflections are base-pass only).
-                    #if defined(USING_STEREO_MATRICES)
-                        float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
-                    #else
-                        float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
-                    #endif
-                    float3 viewDir = toCamera / max(length(toCamera), 0.0001);
                     float3 lit = batikBRDF(surfaceColor, surfMS, worldNormal, viewDir,
                         _LightColor0.rgb * atten, lightDir, float3(0, 0, 0), float3(0, 0, 0));
                     return float4(lit, 1.0);
@@ -1180,4 +1208,5 @@ Shader "OTT Labs/Batik Plasma Swirl"
     }
 
     FallBack "Diffuse"
+    CustomEditor "OTTLabs.BatikPlasmaShaderGUI"
 }
