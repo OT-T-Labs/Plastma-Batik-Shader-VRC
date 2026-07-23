@@ -18,6 +18,9 @@
 //    - Layer depth cues: wax contact shadow + under-glow seams, bevel
 //      glint, and optional height-occlusion compositing (layers interlock
 //      by procedural height).
+//    - Optional metallic/smoothness surface response (standard GGX BRDF +
+//      reflection probes) with per-layer values, plasma heat-to-gloss
+//      mapping, and AudioLink gloss reactivity.
 //    - Emission with per-layer strengths (plasma / wax / convection under a
 //      master slider), pulse, hue shift, crack-derived normal bumping,
 //      solar-convection overlay, and effect masking (UV or world-space
@@ -96,6 +99,19 @@ Shader "OTT Labs/Batik Plasma Swirl"
         _BaseHeight ("Base Layer Height", Range(0, 1)) = 0.5
         _HeightSoftness ("Layer Blend Softness", Range(0.02, 1)) = 0.15
 
+        [Header(Surface PBR)]
+        [Toggle(_ENABLE_PBR)] _EnablePBR ("Enable Metallic Smoothness", Float) = 0
+        _BaseMetallic ("Base Metallic", Range(0, 1)) = 0.0
+        _BaseSmoothness ("Base Smoothness", Range(0, 1)) = 0.3
+        _PlasmaMetallic ("Plasma Metallic", Range(0, 1)) = 0.3
+        _PlasmaSmoothness ("Plasma Smoothness", Range(0, 1)) = 0.6
+        _HeatGloss ("Plasma Heat to Gloss", Range(-1, 1)) = 0.35
+        _WaxMetallic ("Wax Metallic", Range(0, 1)) = 0.0
+        _WaxSmoothness ("Wax Smoothness", Range(0, 1)) = 0.8
+        _ConvectionMetallic ("Convection Metallic", Range(0, 1)) = 0.9
+        _ConvectionSmoothness ("Convection Smoothness", Range(0, 1)) = 0.45
+        _ALGlossReact ("AudioLink Gloss Reactivity", Range(0, 1)) = 0.0
+
         [Header(Emission)]
         [Toggle(_ENABLE_EMISSION)] _EnableEmission ("Enable Emission", Float) = 1
         _EmissionStrength ("Emission Strength (Master)", Range(0, 5)) = 1.0
@@ -156,6 +172,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         #include "UnityCG.cginc"
         #include "UnityLightingCommon.cginc"
         #include "AutoLight.cginc"
+        #include "UnityPBSLighting.cginc"
+        #include "UnityImageBasedLighting.cginc"
         #include "Packages/com.llealloo.audiolink/Runtime/Shaders/AudioLink.cginc"
 
         sampler2D _MainTex;
@@ -180,6 +198,17 @@ Shader "OTT Labs/Batik Plasma Swirl"
         float4 _WaxColor;
         float _PlasmaBlend;
         float _PlasmaAlpha;
+
+        float _BaseMetallic;
+        float _BaseSmoothness;
+        float _PlasmaMetallic;
+        float _PlasmaSmoothness;
+        float _HeatGloss;
+        float _WaxMetallic;
+        float _WaxSmoothness;
+        float _ConvectionMetallic;
+        float _ConvectionSmoothness;
+        float _ALGlossReact;
 
         float _EmissionStrength;
         float _PlasmaEmission;
@@ -529,6 +558,26 @@ Shader "OTT Labs/Batik Plasma Swirl"
             return w;
         }
 
+        // Standard metallic-workflow BRDF (GGX + energy-conserving diffuse), shared
+        // by the ForwardBase and ForwardAdd passes when _ENABLE_PBR is active.
+        // ms = (metallic, smoothness) composited per layer by the caller.
+        float3 batikBRDF(float3 albedo, float2 ms, float3 normal, float3 viewDir,
+                         float3 lightColor, float3 lightDir,
+                         float3 indirectDiffuse, float3 indirectSpecular)
+        {
+            half3 specColor;
+            half oneMinusReflectivity;
+            half3 diffColor = DiffuseAndSpecularFromMetallic(albedo, ms.x, specColor, oneMinusReflectivity);
+            UnityLight l;
+            l.color = lightColor;
+            l.dir   = lightDir;
+            l.ndotl = 0; // deprecated field, recomputed inside UNITY_BRDF_PBS
+            UnityIndirect gi;
+            gi.diffuse  = indirectDiffuse;
+            gi.specular = indirectSpecular;
+            return UNITY_BRDF_PBS(diffColor, specColor, oneMinusReflectivity, ms.y, normal, viewDir, l, gi).rgb;
+        }
+
         // Sample the effect mask, triplanar or UV, with invert.
         float sampleMask(float2 uv, float3 worldPos, float3 worldNormal)
         {
@@ -566,6 +615,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
             #pragma shader_feature_local _ANIMMODE_AUTO _ANIMMODE_AUDIOLINK
             #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
             #pragma shader_feature_local _HEIGHT_COMPOSITE
+            #pragma shader_feature_local _ENABLE_PBR
             #pragma shader_feature_local _ENABLE_EMISSION
             #pragma shader_feature_local _ENABLE_HUE_SHIFT
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
@@ -758,6 +808,20 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     convColor = lerp(convColor, hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1)), convSpot);
                 #endif
 
+                // Per-layer surface response (metallic, smoothness), mirrored over
+                // the albedo compositing below so each layer's gloss tracks exactly
+                // where that layer is visible.
+                #ifdef _ENABLE_PBR
+                    float2 msBase   = float2(_BaseMetallic, _BaseSmoothness);
+                    // Heat-to-gloss: bright (hot) plasma reads glossier — molten —
+                    // with a positive slider, matte with a negative one.
+                    float2 msPlasma = float2(_PlasmaMetallic,
+                        saturate(_PlasmaSmoothness + (plasmaVal - 0.5) * _HeatGloss));
+                    float2 msPlasmaLayer = lerp(msBase, msPlasma, _PlasmaAlpha);
+                    float2 msWax    = float2(_WaxMetallic, _WaxSmoothness);
+                    float2 msConv   = float2(_ConvectionMetallic, _ConvectionSmoothness);
+                #endif
+
                 #ifdef _HEIGHT_COMPOSITE
                     // Height-occlusion compositing: base / plasma / convection claim
                     // the pixel by height (softmax painter's algorithm) instead of
@@ -779,6 +843,11 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     // Per-layer emission below only where that layer wins the pixel.
                     float plasmaWeight = wPlasma / wSum;
                     float convWeight   = wConv / wSum;
+                    #ifdef _ENABLE_PBR
+                        float2 msComposite = (msBase * wBase + msPlasmaLayer * wPlasma + msConv * wConv) / wSum;
+                        msComposite  = lerp(msComposite, msWax, waxMask);
+                        float2 surfMS = lerp(msBase, msComposite, mask);
+                    #endif
                 #else
                     float3 batikColor  = lerp(plasmaLayer, waxColor, waxMask);
                     float3 finalColor  = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
@@ -787,6 +856,19 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     #endif
                     float plasmaWeight = 1.0;
                     float convWeight   = _ConvectionBlend;
+                    #ifdef _ENABLE_PBR
+                        float2 msBatik  = lerp(msPlasmaLayer, msWax, waxMask);
+                        float2 surfMS   = lerp(msBase, msBatik, _PlasmaBlend * mask);
+                        #ifdef _ENABLE_CONVECTION
+                            surfMS = lerp(surfMS, msConv, _ConvectionBlend * mask);
+                        #endif
+                    #endif
+                #endif
+
+                #ifdef _ENABLE_PBR
+                    // Bass liquefies the surface: the same soft-knee band sum that
+                    // limits the emission boost pushes smoothness up on hits.
+                    surfMS.y = saturate(surfMS.y + (audioIntensity / (1.0 + audioIntensity)) * _ALGlossReact * mask);
                 #endif
 
                 // ---- Lighting ----
@@ -798,11 +880,25 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 float3 probeDominant  = normalize(float3(unity_SHAr.r, unity_SHAg.g, unity_SHAb.b));
                 float3 effectiveLightDir = lerp(probeDominant, _WorldSpaceLightPos0.xyz, lightWeight);
 
-                float ndotl     = max(0.0, dot(worldNormal, effectiveLightDir));
                 float shadow    = SHADOW_ATTENUATION(i);
-                float3 lighting = _LightColor0.rgb * ndotl * shadow;
                 float3 ambient  = max(0, ShadeSH9(float4(worldNormal, 1.0)));
-                finalColor *= (lighting + ambient);
+
+                #ifdef _ENABLE_PBR
+                    // Metallic workflow: GGX specular + reflection probe. The probe
+                    // sample keeps metals alive in unlit worlds the same way the SH
+                    // dominant-direction fallback keeps diffuse alive.
+                    Unity_GlossyEnvironmentData g;
+                    g.roughness = SmoothnessToPerceptualRoughness(surfMS.y);
+                    g.reflUVW   = reflect(-viewDir, worldNormal);
+                    float3 probeSpec = Unity_GlossyEnvironment(
+                        UNITY_PASS_TEXCUBE(unity_SpecCube0), unity_SpecCube0_HDR, g);
+                    finalColor = batikBRDF(finalColor, surfMS, worldNormal, viewDir,
+                        _LightColor0.rgb * shadow, effectiveLightDir, ambient, probeSpec);
+                #else
+                    float ndotl     = max(0.0, dot(worldNormal, effectiveLightDir));
+                    float3 lighting = _LightColor0.rgb * ndotl * shadow;
+                    finalColor *= (lighting + ambient);
+                #endif
 
                 // ---- Wax bevel glint ----
                 #ifdef _ENABLE_CRACK_NORMALS
@@ -926,6 +1022,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
 
             #pragma shader_feature_local _PLASMASTYLE_CLASSIC _PLASMASTYLE_MARBLE
             #pragma shader_feature_local _HEIGHT_COMPOSITE
+            #pragma shader_feature_local _ENABLE_PBR
             #pragma shader_feature_local _ENABLE_CRACK_NORMALS
             #pragma shader_feature_local _ENABLE_CONVECTION
             #pragma shader_feature_local _MASK_TRIPLANAR
@@ -1007,6 +1104,16 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     convColor = lerp(convColor, hueShift(_ConvectionSpotColor.rgb, frac(_Time.y * _ConvectionSpotHueSpeed * 0.1)), convSpot);
                 #endif
 
+                // Per-layer surface response, mirrored from the base pass.
+                #ifdef _ENABLE_PBR
+                    float2 msBase   = float2(_BaseMetallic, _BaseSmoothness);
+                    float2 msPlasma = float2(_PlasmaMetallic,
+                        saturate(_PlasmaSmoothness + (plasmaVal - 0.5) * _HeatGloss));
+                    float2 msPlasmaLayer = lerp(msBase, msPlasma, _PlasmaAlpha);
+                    float2 msWax    = float2(_WaxMetallic, _WaxSmoothness);
+                    float2 msConv   = float2(_ConvectionMetallic, _ConvectionSmoothness);
+                #endif
+
                 #ifdef _HEIGHT_COMPOSITE
                     // Mirror of the base pass height compositing (see there).
                     float k       = 1.0 / _HeightSoftness;
@@ -1021,11 +1128,23 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     float3 composite = (baseTex.rgb * wBase + plasmaLayer * wPlasma + convColor * wConv) / wSum;
                     composite = lerp(composite, waxColor, waxMask);
                     float3 surfaceColor = lerp(baseTex.rgb, composite, mask);
+                    #ifdef _ENABLE_PBR
+                        float2 msComposite = (msBase * wBase + msPlasmaLayer * wPlasma + msConv * wConv) / wSum;
+                        msComposite  = lerp(msComposite, msWax, waxMask);
+                        float2 surfMS = lerp(msBase, msComposite, mask);
+                    #endif
                 #else
                     float3 batikColor   = lerp(plasmaLayer, waxColor, waxMask);
                     float3 surfaceColor = lerp(baseTex.rgb, batikColor, _PlasmaBlend * mask);
                     #ifdef _ENABLE_CONVECTION
                         surfaceColor = lerp(surfaceColor, convColor, _ConvectionBlend * mask);
+                    #endif
+                    #ifdef _ENABLE_PBR
+                        float2 msBatik  = lerp(msPlasmaLayer, msWax, waxMask);
+                        float2 surfMS   = lerp(msBase, msBatik, _PlasmaBlend * mask);
+                        #ifdef _ENABLE_CONVECTION
+                            surfMS = lerp(surfMS, msConv, _ConvectionBlend * mask);
+                        #endif
                     #endif
                 #endif
 
@@ -1036,11 +1155,25 @@ Shader "OTT Labs/Batik Plasma Swirl"
                     lightDir = normalize(_WorldSpaceLightPos0.xyz);
                 #endif
 
-                float ndotl    = max(0.0, dot(worldNormal, lightDir));
-                float atten    = SHADOW_ATTENUATION(i);
-                float3 diffuse = surfaceColor * _LightColor0.rgb * ndotl * atten;
+                float atten = SHADOW_ATTENUATION(i);
 
-                return float4(diffuse, 1.0);
+                #ifdef _ENABLE_PBR
+                    // Add-pass specular: same BRDF as base, no indirect terms
+                    // (ambient and probe reflections are base-pass only).
+                    #if defined(USING_STEREO_MATRICES)
+                        float3 toCamera = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex] - i.worldPos;
+                    #else
+                        float3 toCamera = _WorldSpaceCameraPos.xyz - i.worldPos;
+                    #endif
+                    float3 viewDir = toCamera / max(length(toCamera), 0.0001);
+                    float3 lit = batikBRDF(surfaceColor, surfMS, worldNormal, viewDir,
+                        _LightColor0.rgb * atten, lightDir, float3(0, 0, 0), float3(0, 0, 0));
+                    return float4(lit, 1.0);
+                #else
+                    float ndotl    = max(0.0, dot(worldNormal, lightDir));
+                    float3 diffuse = surfaceColor * _LightColor0.rgb * ndotl * atten;
+                    return float4(diffuse, 1.0);
+                #endif
             }
             ENDCG
         }
