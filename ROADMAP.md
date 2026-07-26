@@ -9,16 +9,16 @@ Status: ✅ shipped · 🔨 in progress · 💡 planned · 🧊 backlog (no comm
   under the `_EmissionStrength` master
 - ✅ Emission decoupled from `_PlasmaAlpha` (albedo opacity no longer kills glow)
 
-## v1.2.0 — Surface response & inspector
+## v1.2.0 — Surface response & inspector (released 2026-07-26)
 
-- 🔨 **Metallic / smoothness PBR path** (`_ENABLE_PBR`, PC only): standard GGX BRDF +
+- ✅ **Metallic / smoothness PBR path** (`_ENABLE_PBR`, PC only): standard GGX BRDF +
   reflection probes, per-layer metallic/smoothness composited with the albedo weights,
   plasma heat-to-gloss mapping (`_HeatGloss`), AudioLink gloss reactivity (`_ALGlossReact`)
-- 🔨 **Iridescent wax veins** (`_ENABLE_IRIDESCENCE`): fresnel-driven hue sweep on the
+- ✅ **Iridescent wax veins** (`_ENABLE_IRIDESCENCE`): fresnel-driven hue sweep on the
   wax web — oil-slick colors that shift with viewing angle; also tints wax emission
-- 🔨 **Beat-driven crack propagation** (`_ALCrackWiden`): bass onsets widen the wax
+- ✅ **Beat-driven crack propagation** (`_ALCrackWiden`): bass onsets widen the wax
   edge so the crack web visibly spiders open on hits and heals between them
-- 🔨 **Custom ShaderGUI**: foldout sections for the (now 70+) properties, shared by the
+- ✅ **Custom ShaderGUI**: foldout sections for the (now 70+) properties, shared by the
   PC and Mobile shaders
 
 ## v1.3.0 — Material depth (planned)
