@@ -290,16 +290,16 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // --- Noise & pattern helpers ---
 
         // Constant rotation matrix for FBM octave decorrelation.
-        // Declared static const so the compiler guarantees folding —
-        // previously rebuilt inside fbm() on every one of the 9 calls per fragment.
+        // Declared static const so the compiler guarantees folding instead of
+        // rebuilding it inside fbm() on every one of the 9 calls per fragment.
         static const float2x2 FBM_ROT = float2x2(
             cos(0.5),  sin(0.5),
             -sin(0.5), cos(0.5)
         );
 
         // Fast sin-free hash (shadertrixx pattern).
-        // Replaces the original sin()-based hash — sin() is ~4-8 ALU on GPU,
-        // frac/dot is ~1. Saves ~8 ALU per gradientNoise call across 30 octaves.
+        // Cheaper than a sin()-based hash - sin() is ~4-8 ALU on GPU, frac/dot
+        // is ~1. Saves ~8 ALU per gradientNoise call across 30 octaves.
         float2 hash2(float2 p)
         {
             float3 p3 = frac(float3(p.xyx) * float3(443.897, 441.423, 437.195));
@@ -369,8 +369,8 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // Quasi-periodic wave set: directions at golden-angle spacing with
         // incommensurate (phi / sqrt2) frequency and rate ratios. A sum of
         // incommensurate sinusoids never exactly re-aligns, so the pattern has
-        // no visible spatial tile and no temporal loop — commensurate ratios
-        // (10/5/3.33, rates 1/0.5/0.33/0.8) made the old version repeat.
+        // no visible spatial tile and no temporal loop - commensurate ratios
+        // (such as 10/5/3.33, rates 1/0.5/0.33/0.8) would make it repeat.
         float plasma(float2 uv, float time)
         {
             float v = 0.0;
@@ -697,7 +697,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 {
                     // Live bands (x=0) vs ~16-frame history (x=16, ~270ms at 60fps).
                     // Lerping between them gives true temporal smoothing rather than
-                    // the old approach of picking a single distant history column.
+                    // the pure delay of picking a single distant history column.
                     float4 bandLive = float4(
                         AudioLinkLerp(float2(0, 0)).r,
                         AudioLinkLerp(float2(0, 1)).r,
@@ -894,7 +894,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 #endif
 
                 // ---- Lighting ----
-                // Fix #3: in dark VRChat worlds _LightColor0 is black, collapsing diffuse
+                // In dark VRChat worlds _LightColor0 is black, collapsing diffuse
                 // to zero. When luminance is low, fall back to the SH probe dominant
                 // direction so specular/diffuse still reads correctly in unlit scenes.
                 float lightLum        = Luminance(_LightColor0.rgb);
@@ -939,17 +939,16 @@ Shader "OTT Labs/Batik Plasma Swirl"
                 // ---- Emission ----
                 #ifdef _ENABLE_EMISSION
                 {
-                    // Fix #1: previous formula had incorrect operator precedence —
-                    // the * 0.5 + 0.5 remapping was floating outside the pulse group,
-                    // adding a constant +0.5 when _EmissionPulseAmount was 0.
+                    // The * 0.5 + 0.5 remap must stay inside the pulse group - outside
+                    // it, it adds a constant +0.5 when _EmissionPulseAmount is 0.
                     float sinVal = sin(_Time.y * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5;
                     float pulse  = lerp(1.0, sinVal, _EmissionPulseAmount);
 
                     // Emission is deliberately independent of _PlasmaAlpha — that
                     // slider fades the plasma ALBEDO toward the base texture; glow is
                     // authored per layer via the _*Emission sliders (scaled by the
-                    // _EmissionStrength master). Tying glow to albedo opacity silently
-                    // killed the plasma emission on low-alpha materials.
+                    // _EmissionStrength master). Tying glow to albedo opacity would
+                    // silently kill the plasma emission on low-alpha materials.
                     float emissionMask = (1.0 - waxMask) * mask * plasmaWeight;
                     float3 emission    = plasmaColor * _EmissionStrength * _PlasmaEmission * pulse * emissionMask;
                     emission          += waxColor * _EmissionStrength * _WaxEmission * pulse * waxMask * mask;
@@ -1025,7 +1024,7 @@ Shader "OTT Labs/Batik Plasma Swirl"
         // ------------------------------------------------------------------
         // ForwardAdd — additional point/spot lights illuminate the full batik
         // pattern, not just the base texture.
-        // Fix #4: bakedPos/bakedNormal now passed through so computeBatikTriplanar
+        // bakedPos/bakedNormal are passed through so computeBatikTriplanar
         // runs here too, keeping lighting consistent with the base pass.
         // Uses auto animTime (no AudioLink — emission is base-pass only).
         // ------------------------------------------------------------------

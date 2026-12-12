@@ -374,8 +374,8 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 if (_AnimMode > 0.5 && AudioLinkIsAvailable())
                 {
                     // Live bands (x=0) blended toward the ~178ms history column (x=16),
-                    // matching PC. The old slider-selected column was a pure delay, not
-                    // smoothing, and read past the 128px row at _ALSmoothing = 1.
+                    // matching PC. A slider-selected column would be a pure delay, not
+                    // smoothing, and would read past the 128px row at _ALSmoothing = 1.
                     half4 bandLive = half4(
                         AudioLinkLerp(float2(0, 0)).r,
                         AudioLinkLerp(float2(0, 1)).r,
@@ -507,8 +507,7 @@ Shader "OTT Labs/Batik Plasma Swirl Mobile"
                 if (_EnableEmission > 0.5)
                 {
                     // The *0.5+0.5 remap must stay inside the sin term — outside the
-                    // group it adds a constant +0.5 at pulse amount 0 (same operator-
-                    // precedence bug fixed on PC).
+                    // group it adds a constant +0.5 at pulse amount 0 (matches PC).
                     half sinVal = (half)(sin(fmod(_Time.y, 1000.0) * _EmissionPulseSpeed * 6.2832) * 0.5 + 0.5);
                     half pulse  = lerp((half)1.0, sinVal, _EmissionPulseAmount);
                     // Emission is deliberately independent of _PlasmaAlpha — that
