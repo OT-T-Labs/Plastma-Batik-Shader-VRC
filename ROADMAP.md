@@ -21,6 +21,10 @@ Status: ✅ shipped · 🔨 in progress · 💡 planned · 🧊 backlog (no comm
 - ✅ **Custom ShaderGUI**: foldout sections for the (now 70+) properties, shared by the
   PC and Mobile shaders
 
+## v1.2.1 - Comments (released 2026-12-12)
+
+- ✅ Shader comments describe the code only. No change in behaviour.
+
 ## v1.3.0 — Material depth (planned)
 
 - 💡 Clearcoat: second fixed high-gloss specular lobe (lacquered cloth)
